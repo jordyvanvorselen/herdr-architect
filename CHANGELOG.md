@@ -2,6 +2,14 @@
 
 Notable changes to architect. Versions follow [semantic versioning](https://semver.org).
 
+## 0.1.1 (2026-12-16)
+
+- **Add it through Herdr.** The repository now follows the layout of Herdr's mod gallery, so an agent can add the mod from its address.
+- **`architect setup`** links the command and installs the Claude Code skill. When the command is missing, an empty Plan tab shows how to run it.
+- Installing no longer replaces another program called `architect`.
+- Fixed: with Herdr zoomed in, diagrams ran past the edge of their column.
+- Fixed: a revision saved while the review was still being sent wasn't counted as a new version, so its changes weren't marked.
+
 ## 0.1.0 (2026-12-16)
 
 The first release.
