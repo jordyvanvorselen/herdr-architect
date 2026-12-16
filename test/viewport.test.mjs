@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fitScale, layoutDiagram, clampPan, zoomAt, MAX_ZOOM, readableScale, startScale, placeTag } from "../mod/architect/core/viewport.js";
+import { fitScale, layoutDiagram, clampPan, zoomAt, MAX_ZOOM, readableScale, startScale, placeTag } from "../mods/architect/core/viewport.js";
 
 const wide = { x: 0, y: 0, w: 2500, h: 500 }; // the "What order" chain, about 5:1
 const tall = { x: 0, y: 0, w: 600, h: 1800 };

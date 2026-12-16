@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePlan } from "../mod/architect/core/plan.js";
-import { composeReview, composeApproval, describeTarget, primaryAction, answeredDecisions } from "../mod/architect/core/review.js";
+import { parsePlan } from "../mods/architect/core/plan.js";
+import { composeReview, composeApproval, describeTarget, primaryAction, answeredDecisions } from "../mods/architect/core/review.js";
 import { fixture } from "./helpers.mjs";
 
 const plan = parsePlan(fixture("csv-export/plan.md"));

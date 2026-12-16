@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePlan } from "../mod/architect/core/plan.js";
-import { parseHits } from "../mod/architect/core/hits.js";
-import { diffPlans, diffObjects, changedViewIds, viewBanner, objectChangeMap } from "../mod/architect/core/diff.js";
+import { parsePlan } from "../mods/architect/core/plan.js";
+import { parseHits } from "../mods/architect/core/hits.js";
+import { diffPlans, diffObjects, changedViewIds, viewBanner, objectChangeMap } from "../mods/architect/core/diff.js";
 import { fixture } from "./helpers.mjs";
 
 const v1Text = fixture("csv-export/plan.md");

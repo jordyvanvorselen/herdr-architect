@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import {
   emptySession, parseSession, bumpVersion, baseVersion, chooseOption, upsertComment, removeComment, pruneDraft,
   recordSend, sendState, liveTarget, planPathForAgent, ago, checksWarning, sendBlocker,
-} from "../mod/architect/core/session.js";
-import { parsePlan } from "../mod/architect/core/plan.js";
-import { primaryAction } from "../mod/architect/core/review.js";
+} from "../mods/architect/core/session.js";
+import { parsePlan } from "../mods/architect/core/plan.js";
+import { primaryAction } from "../mods/architect/core/review.js";
 import { planText } from "./helpers.mjs";
 
 const plan = parsePlan(planText());

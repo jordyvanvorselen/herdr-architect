@@ -25,7 +25,7 @@ elif [ -e "$skill" ] && ! grep -qs "architect guide" "$skill/SKILL.md"; then
   echo "note: $skill is another skill, left as it is"
 else
   mkdir -p "$skill"
-  cp "$repo/skill/architect/SKILL.md" "$skill/SKILL.md"
+  cp "$repo/mods/architect/skill/SKILL.md" "$skill/SKILL.md"
   echo "installed the /architect skill in $skill"
 fi
 

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assembleD2Input, d2Args } from "../mod/architect/core/render.js";
-import { themeFileText, themeRoles } from "../mod/architect/core/theme.js";
+import { assembleD2Input, d2Args } from "../mods/architect/core/render.js";
+import { themeFileText, themeRoles } from "../mods/architect/core/theme.js";
 import { MOD } from "./helpers.mjs";
 
 const d2 = ["/opt/homebrew/bin/d2", "/usr/local/bin/d2"].find((p) => existsSync(p));

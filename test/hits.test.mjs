@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseHits, leafShapes, connectionEnds, isConnectionId, toDisplay, hitAt, pathBox, canonicalObjectId, typicalFontSize } from "../mod/architect/core/hits.js";
-import { postProcessSvg } from "../mod/architect/core/render.js";
+import { parseHits, leafShapes, connectionEnds, isConnectionId, toDisplay, hitAt, pathBox, canonicalObjectId, typicalFontSize } from "../mods/architect/core/hits.js";
+import { postProcessSvg } from "../mods/architect/core/render.js";
 import { fixture } from "./helpers.mjs";
 
 const whatChanges = parseHits(postProcessSvg(fixture("svg/what-changes.svg")));

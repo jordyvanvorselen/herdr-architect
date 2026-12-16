@@ -2,7 +2,7 @@
 
 ## Phase 1: everything that runs without the Herdr window
 
-What exists: `mod/architect/core/*.js` (pure ES modules), `mod/architect/d2/classes.d2`, `mod/architect/bin/architect.mjs`,
+What exists: `mods/architect/core/*.js` (pure ES modules), `mods/architect/d2/classes.d2`, `mods/architect/bin/architect.mjs`,
 `scripts/sync.sh`, `scripts/install.sh`, `test/*.test.mjs` (`npm test` = `node --test test/*.test.mjs`),
 the sample plan `test/fixtures/csv-export/plan.md`.
 
@@ -43,7 +43,7 @@ sample plan, compiled with the generated dark theme and `classes.d2` through `d2
   `V<n>.png` (rsvg-convert, scale 2 by default, `--scale N`), and exits 1 when a view does not compile.
 - **`open`** runs `herdr-app do tab.new --name Plan --mod architect --props {plan, terminal, cwd}`; `--dry-run` prints the
   argv as JSON (used by the tests). `terminal` is `$HC_TERMINAL_ID` or null.
-- **`mod/architect/package.json`** declares `"type": "module"`, so Node (20 included) loads `core/*.js` as ES modules when the
+- **`mods/architect/package.json`** declares `"type": "module"`, so Node (20 included) loads `core/*.js` as ES modules when the
   CLI runs from the synced copy outside the repo. Whether Herdr minds a package.json in a mod folder is not tested.
 - **sync.sh** skips `herdr-app check` while there is no `main.js`, and excludes the `jsconfig.json`/`gpui-kit.d.ts` files that
   check writes. I ran it once (no `main.js` existed in `~/.config/herdr-app/mods/architect`); `herdr-app status` showed no
@@ -60,7 +60,7 @@ sample plan, compiled with the generated dark theme and `classes.d2` through `d2
 
 ## Phase 2: the Plan tab (mod UI)
 
-What exists: `mod/architect/mod.json`, `main.js` (one View with three faces chosen by `props.kind`: the tab, the comment
+What exists: `mods/architect/mod.json`, `main.js` (one View with three faces chosen by `props.kind`: the tab, the comment
 popup, the agent picker), `ui/*.js` (`plan-tab.js` controller, `layout.js` rail/centre/side/footer, `diagram.js`,
 `comment.js`, `pick-agent.js`, `pipeline.js` d2/rsvg runs, `files.js`, `bus.js`, `style.js`), `icons/*.svg`.
 New pure core: `core/session.js` (versions, draft, send record) and `core/viewport.js` (fit, zoom, pan), both tested.
@@ -94,7 +94,7 @@ Tests: 176 (was 143). Screenshots of every verified state: `spike/shots/p2-*.png
   `&class: <status>`) put the status colour on the header and keep the rows on the surface colour. Verified by PNG and by
   `test/vocabulary.test.mjs` against real d2.
 - **Diff of a view that stopped compiling** shows "the diagram changed", not every object removed (core fix + test).
-- **mod/architect/package.json is harmless**: `herdr-app check` passes, `herdr-app status` shows no errors with it installed, and
+- **mods/architect/package.json is harmless**: `herdr-app check` passes, `herdr-app status` shows no errors with it installed, and
   the CLI runs from the synced copy (`node ~/.config/herdr-app/mods/architect/bin/architect.mjs check …`). Kept.
 - **Palette entry** "Architect: open plan" opens a tab without props; the tab then looks for `.architect/plan.md` in the folders
   (and git roots) of the active space's panes, opens it when there is exactly one, else lists them.

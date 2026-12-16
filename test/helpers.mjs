@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-export const MOD = join(ROOT, "mod/architect");
+export const MOD = join(ROOT, "mods/architect");
 export const FIXTURES = join(ROOT, "test/fixtures");
 
 export function fixture(path) {

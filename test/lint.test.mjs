@@ -1,8 +1,8 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { parsePlan } from "../mod/architect/core/plan.js";
-import { lintPlan, formatIssues, lintSummary, hasErrors, findCycles, classUsages, forbiddenStyles, nearTextShapeIds } from "../mod/architect/core/lint.js";
-import { parseD2Output } from "../mod/architect/core/render.js";
+import { parsePlan } from "../mods/architect/core/plan.js";
+import { lintPlan, formatIssues, lintSummary, hasErrors, findCycles, classUsages, forbiddenStyles, nearTextShapeIds } from "../mods/architect/core/lint.js";
+import { parseD2Output } from "../mods/architect/core/render.js";
 import { planText, hitsOf, fixture } from "./helpers.mjs";
 
 const validHits = hitsOf(

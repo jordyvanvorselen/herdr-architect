@@ -21,11 +21,11 @@ Herdr doesn't reload a mod that is a symlink, so run `sync.sh` after each change
 
 | Folder | What it holds |
 |---|---|
-| `mod/architect/core` | Logic shared by the Plan tab and the command line. Plain JavaScript: no imports from Herdr or Node. |
-| `mod/architect/ui` | The Plan tab and its dialogs |
-| `mod/architect/bin` | The `architect` command |
-| `mod/architect/AGENTS.md`, `reference`, `examples` | The guide that agents follow |
-| `skill` | The Claude Code skill |
+| `mods/architect/core` | Logic shared by the Plan tab and the command line. Plain JavaScript: no imports from Herdr or Node. |
+| `mods/architect/ui` | The Plan tab and its dialogs |
+| `mods/architect/bin` | The `architect` command |
+| `mods/architect/AGENTS.md`, `reference`, `examples` | The guide that agents follow |
+| `mods/architect/skill` | The Claude Code skill |
 | `docs/internal` | The spec, design notes and the manual test |
 
 ## Before you open a pull request
@@ -34,7 +34,7 @@ Herdr doesn't reload a mod that is a symlink, so run `sync.sh` after each change
 - Put the reason for a rule in the test's name instead of in a code comment. Keep comments for workarounds a test can't explain.
 - Don't add dependencies. The project has none, and that keeps installing simple.
 - If you changed the Plan tab, go through the steps in [MANUAL-TEST.md](docs/internal/MANUAL-TEST.md) that your change touches, and add a screenshot.
-- If you changed the plan format or a check, update `mod/architect/AGENTS.md` too, because agents learn the format from it.
+- If you changed the plan format or a check, update `mods/architect/AGENTS.md` too, because agents learn the format from it.
 - Start commit messages with `feat:`, `fix:`, `docs:`, `test:` or `chore:`.
 
 Contributions are released under the [MIT license](LICENSE).

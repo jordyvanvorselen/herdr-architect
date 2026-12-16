@@ -2,7 +2,7 @@
 set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-src="$repo/mod/architect"
+src="$repo/mods/architect"
 dst="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/architect"
 
 mkdir -p "$dst"

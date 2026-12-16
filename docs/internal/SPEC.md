@@ -9,7 +9,7 @@ A mod for the Herdr desktop app. An agent writes an architecture plan as one Mar
 ## Layout of the repo
 
 ```
-mod/architect/            the mod, self-contained; scripts/sync.sh copies it to ~/.config/herdr-app/mods/architect
+mods/architect/            the mod, self-contained; scripts/sync.sh copies it to ~/.config/herdr-app/mods/architect
   mod.json  main.js  ui/*.js
   core/*.js               pure ES modules: no imports from "herdr", "gpui-kit", node:* . Used by the mod AND the CLI.
   bin/architect.mjs       the CLI (Node >= 20, zero dependencies); imports ../core

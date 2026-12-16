@@ -105,7 +105,7 @@ The agent describes structure only. Colours come from your Herdr theme, so every
 - **Shape is the kind of thing:** `service`, `store`, `queue`, `person` or `external`.
 - **Colour is what happens to it:** `new`, `changed` or `removed`.
 
-The usual views are *What changes*, *How it flows*, *What data*, *What states* and *What order*. The agent picks the ones the plan needs and can invent another. There are three full plans in [`mod/architect/examples`](mod/architect/examples).
+The usual views are *What changes*, *How it flows*, *What data*, *What states* and *What order*. The agent picks the ones the plan needs and can invent another. There are three full plans in [`mods/architect/examples`](mods/architect/examples).
 
 ### Plans are checked before you see them
 
@@ -169,7 +169,7 @@ npm test             # needs d2
 ./scripts/sync.sh    # copy the mod to Herdr, which reloads it
 ```
 
-`mod/architect/core` holds the logic shared by the tab and the command line, `ui` the Plan tab, and `bin` the CLI. [`docs/internal`](docs/internal) has the spec, the decisions behind it and the checks that need a person. Want to change something? Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+`mods/architect/core` holds the logic shared by the tab and the command line, `ui` the Plan tab, and `bin` the CLI. [`docs/internal`](docs/internal) has the spec, the decisions behind it and the checks that need a person. Want to change something? Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Changes
 

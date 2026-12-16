@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, MOD, FIXTURES } from "./helpers.mjs";
-import { parseArgs } from "../mod/architect/bin/architect.mjs";
+import { parseArgs } from "../mods/architect/bin/architect.mjs";
 
 const CLI = join(MOD, "bin/architect.mjs");
 const OUT = join(ROOT, "out/test-cli");

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import {
   ARIAL_FONTS, KNOWN_CLASSES, assembleD2Input, d2Args, postProcessSvg, rsvgArgs, renderScaleForZoom,
   parseD2Output, shortHash, renderFileName,
-} from "../mod/architect/core/render.js";
-import { themeFileText, themeRoles, mix, parseHex, DEFAULT_DARK_COLORS } from "../mod/architect/core/theme.js";
+} from "../mods/architect/core/render.js";
+import { themeFileText, themeRoles, mix, parseHex, DEFAULT_DARK_COLORS } from "../mods/architect/core/theme.js";
 import { fixture, MOD } from "./helpers.mjs";
 
 const rawSvg = fixture("svg/what-changes.svg");

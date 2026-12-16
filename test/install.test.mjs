@@ -36,7 +36,7 @@ function home(t, { claude = true, herdr = true } = {}) {
   };
 }
 
-const ours = readFileSync(join(REPO, "skill/architect/SKILL.md"), "utf8");
+const ours = readFileSync(join(REPO, "mods/architect/skill/SKILL.md"), "utf8");
 
 describe("install.sh", () => {
   test("installs the mod, the command and the skill in one go", (t) => {

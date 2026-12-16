@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePlan, planKey } from "../mod/architect/core/plan.js";
+import { parsePlan, planKey } from "../mods/architect/core/plan.js";
 import { fixture, planText } from "./helpers.mjs";
 
 const sample = parsePlan(fixture("csv-export/plan.md"));
