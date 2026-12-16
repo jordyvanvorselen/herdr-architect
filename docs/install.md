@@ -22,6 +22,22 @@ architect was tested with Herdr 0.1.21 and d2 0.11.0.
 
 ## 1. Install
 
+### Let an agent do it
+
+Ask an agent in a Herdr terminal:
+
+```
+Add the mod at github.com/jordyvanvorselen/herdr-architect and run its setup
+```
+
+It reads [RECIPE.md](../RECIPE.md) and the files, copies the mod to `~/.config/herdr-app/mods/architect` and checks it. The setup links the `architect` command and adds the skill. If it skipped the setup, run it yourself:
+
+```sh
+node ~/.config/herdr-app/mods/architect/bin/architect.mjs setup
+```
+
+### Do it yourself
+
 ```sh
 git clone https://github.com/jordyvanvorselen/herdr-architect.git
 cd herdr-architect
@@ -37,7 +53,7 @@ The script:
 5. copies the skill to `~/.claude/skills/architect`, if you use Claude Code
 6. tells you if d2 or librsvg is missing, or if `~/.local/bin` is not on your `PATH`
 
-If you already have a different skill called `architect`, the script leaves it alone and says so.
+If you already have a different skill or command called `architect`, the script leaves it alone and says so.
 
 Keep the cloned folder: you need it to update. If you moved Herdr's home with `HERDR_APP_HOME`, the script uses that folder. The same goes for `CLAUDE_CONFIG_DIR` and Claude Code.
 
@@ -79,7 +95,7 @@ The Plan tab opens when the plan is ready. [How to review it](../README.md#use-i
 
 ## Update
 
-From the cloned folder:
+If an agent added the mod, ask it to update the mod from the same address and run the setup again. If you cloned the repository, run this in that folder:
 
 ```sh
 git pull
@@ -90,7 +106,7 @@ Herdr reloads the mod by itself. Your plans and drafts stay.
 
 ## Uninstall
 
-From the cloned folder:
+From a clone of the repository:
 
 ```sh
 ./scripts/uninstall.sh
