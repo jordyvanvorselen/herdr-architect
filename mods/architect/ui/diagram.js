@@ -6,7 +6,7 @@ import { layoutDiagram, framePointToImage, clampPan, placeTag } from "../core/vi
 import { objectChangeMap } from "../core/diff.js";
 import { div, h_flex, v_flex, alpha, changeColor, iconButton, icon } from "./style.js";
 
-const uiZoom = () => Number(settings().zoom) || 1;
+export const uiZoom = () => Number(settings().zoom) || 1;
 const local = (p) => ({ x: p.x / uiZoom(), y: p.y / uiZoom() });
 
 function regionBox(region, vb, image) {

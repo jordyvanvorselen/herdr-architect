@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fitScale, layoutDiagram, clampPan, zoomAt, MAX_ZOOM, readableScale, startScale, placeTag } from "../mods/architect/core/viewport.js";
+import { fitScale, layoutDiagram, clampPan, zoomAt, MAX_ZOOM, readableScale, startScale, placeTag, windowToMod } from "../mods/architect/core/viewport.js";
 
 const wide = { x: 0, y: 0, w: 2500, h: 500 }; // the "What order" chain, about 5:1
 const tall = { x: 0, y: 0, w: 600, h: 1800 };
@@ -84,4 +84,10 @@ test("a change tag goes outside the object's top-right corner, and moves to anot
   assert.deepEqual(placeTag(box, tag, [containerLabel]), { x: 100, y: 81 }, "top-left when the top-right covers the label");
   assert.deepEqual(placeTag(box, tag, [containerLabel, { x: 90, y: 75, w: 40, h: 20 }]), { x: 170, y: 143 }, "then below");
   assert.deepEqual(placeTag({ x: 0, y: 2, w: 60, h: 30 }, tag, [], { w: 500, h: 300 }), { x: 10, y: 35 }, "inside the frame at its edge");
+});
+
+test("with Herdr zoomed in, a column holds fewer of the mod's pixels, so the diagram frame does not run past its edge", () => {
+  assert.deepEqual(windowToMod({ width: 840, height: 600 }, 1.2), { width: 700, height: 500 });
+  assert.deepEqual(windowToMod({ width: 840, height: 600 }, undefined), { width: 840, height: 600 });
+  assert.equal(windowToMod(null, 1.2), null, "before the first layout there is no size yet");
 });

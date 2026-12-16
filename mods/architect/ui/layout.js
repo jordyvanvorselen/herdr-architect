@@ -6,7 +6,8 @@ import { lintSummary } from "../core/lint.js";
 import { sendState, ago, checksWarning } from "../core/session.js";
 import { div, h_flex, v_flex, alpha, statusColor, changeColor, sectionLabel, dot, icon, button, iconButton, pill, divider } from "./style.js";
 import { MOD_DIR, tildePath } from "./files.js";
-import { renderDiagram, diagramCard, onWindowMove, onWindowUp } from "./diagram.js";
+import { renderDiagram, diagramCard, onWindowMove, onWindowUp, uiZoom } from "./diagram.js";
+import { windowToMod } from "../core/viewport.js";
 
 const RAIL = 248, SIDE = 336, PAD_X = 40;
 
@@ -22,7 +23,7 @@ export function renderTab(tab, t, cx) {
     .child(dot(t.dim, 8).loop("opacity", { from: 0.25, to: 1, period: 1100 }))
     .child(div().text_color(t.muted).child("Opening the plan…"))));
   if (tab.status === "missing") return root.child(waiting(tab, t));
-  const narrow = (tab.size?.width ?? 1400) < 1180;
+  const narrow = (windowToMod(tab.size, uiZoom())?.width ?? 1400) < 1180;
   return root
     .child(h_flex().flex_1().min_h(0).w_full()
       .child(rail(tab, t, narrow ? 216 : RAIL))
@@ -126,8 +127,9 @@ function centre(tab, t, cx) {
       "The plan has no views. Each view is a \"### Kind: claim\" heading under \"## Views\" with one d2 block. The checks below say what is missing.")));
   }
   const view = plan.views[tab.viewIndex];
-  const width = Math.max(320, (tab.centreSize?.width ?? 900) - 2 * PAD_X - 12);
-  const maxHeight = Math.max(300, (tab.centreSize?.height ?? 700) * 0.74);
+  const size = windowToMod(tab.centreSize, uiZoom());
+  const width = Math.max(320, (size?.width ?? 900) - 2 * PAD_X - 12);
+  const maxHeight = Math.max(300, (size?.height ?? 700) * 0.74);
   const viewDiff = tab.diff?.views.find((v) => v.id === view.id);
   const banner = viewBanner(viewDiff, tab.baseVersion);
   const removed = viewDiff?.objects?.removed ?? [];

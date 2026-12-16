@@ -51,6 +51,13 @@ export function layoutDiagram(viewBox, { width, maxHeight, zoom = 1, pan = { x: 
   };
 }
 
+/** A size Herdr reports (window px) in the mod's own px, which is what layouts are written in. */
+export function windowToMod(size, uiZoom) {
+  if (!size) return null;
+  const z = Number(uiZoom) > 0 ? Number(uiZoom) : 1;
+  return { width: size.width / z, height: size.height / z };
+}
+
 /** Keeps the picture covering the frame when it is larger, and centred along an axis where it is smaller. */
 export function clampPan(pan, image, frame) {
   const axis = (p, size, room) => (size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, p)));
