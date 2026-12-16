@@ -17,7 +17,7 @@ import {
 import { zoomAt } from "../core/viewport.js";
 import { ScrollHandle } from "gpui-base";
 import { DATA_ROOT, MOD_DIR, ensureDir, readText, writeText, exists, dirname } from "./files.js";
-import { probeTools, compileView, rasterise, pngScale, pruneRenders } from "./pipeline.js";
+import { probeTools, hasCommand, compileView, rasterise, pngScale, pruneRenders } from "./pipeline.js";
 import { subscribe } from "./bus.js";
 import { renderTab } from "./layout.js";
 
@@ -445,6 +445,7 @@ export class PlanTab {
   // ---------- discovery (opened without a plan, e.g. from the palette) ----------
 
   discover(cx) {
+    cx.spawn(async (cx) => { this.needsSetup = !(await hasCommand()); cx.notify(); });
     cx.spawn(async (cx) => {
       const space = spaces().find((s) => s.active);
       const folders = new Set();

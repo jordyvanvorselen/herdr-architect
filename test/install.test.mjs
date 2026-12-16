@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,6 +79,36 @@ describe("install.sh", () => {
     assert.equal(r.code, 1);
     assert.match(r.out, /herdr-app is not on your PATH/);
     assert.ok(!existsSync(h.mod));
+  });
+});
+
+describe("architect setup", () => {
+  test("finishes an install of which an agent only copied the mod folder, as the Herdr gallery does", (t) => {
+    const h = home(t);
+    cpSync(join(REPO, "mods/architect"), h.mod, { recursive: true });
+    const r = spawnSync(process.execPath, [join(h.mod, "bin/architect.mjs"), "setup"], { encoding: "utf8", env: { HOME: h.dir, PATH: "/usr/bin:/bin" } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(h.skill, "utf8"), ours);
+    const guide = spawnSync(process.execPath, [h.link, "guide"], { encoding: "utf8" });
+    assert.equal(guide.stdout.trim(), join(h.mod, "AGENTS.md"), "the linked command finds its own guide");
+  });
+
+  test("never replaces another program called architect", (t) => {
+    const h = home(t);
+    mkdirSync(dirname(h.link), { recursive: true });
+    writeFileSync(h.link, "someone else's tool");
+    const r = h.run("install.sh");
+    assert.equal(r.code, 0, r.out);
+    assert.equal(readFileSync(h.link, "utf8"), "someone else's tool");
+    assert.match(r.out, /another program/);
+  });
+
+  test("can run again after an update", (t) => {
+    const h = home(t);
+    h.run("install.sh");
+    const r = h.run("install.sh");
+    assert.equal(r.code, 0, r.out);
+    assert.ok(lstatSync(h.link).isSymbolicLink());
   });
 });
 

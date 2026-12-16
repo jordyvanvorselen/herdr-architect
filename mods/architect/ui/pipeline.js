@@ -25,6 +25,13 @@ export async function probeTools() {
   return { d2, rsvg };
 }
 
+/** Whether agents can run `architect`: false after an install that only copied the mod folder. */
+export async function hasCommand() {
+  try {
+    return (await exec("sh", ["-c", 'command -v architect >/dev/null 2>&1 || test -x "$HOME/.local/bin/architect"'], { timeout: 10000 })).code === 0;
+  } catch { return true; }
+}
+
 /** Where a view's renders go: one content-hashed name per input, because image() caches by path (SPIKE.md 4). */
 function baseFor(rendersDir, inputText) {
   return rendersDir + "/" + shortHash(inputText);

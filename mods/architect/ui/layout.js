@@ -5,6 +5,7 @@ import { changedViewIds, viewBanner } from "../core/diff.js";
 import { lintSummary } from "../core/lint.js";
 import { sendState, ago, checksWarning } from "../core/session.js";
 import { div, h_flex, v_flex, alpha, statusColor, changeColor, sectionLabel, dot, icon, button, iconButton, pill, divider } from "./style.js";
+import { MOD_DIR, tildePath } from "./files.js";
 import { renderDiagram, diagramCard, onWindowMove, onWindowUp } from "./diagram.js";
 
 const RAIL = 248, SIDE = 336, PAD_X = 40;
@@ -50,6 +51,11 @@ function code(t, text) {
 
 function noPlan(tab, t) {
   const list = tab.candidates;
+  if (tab.needsSetup && !list?.length) {
+    return centred(t, emptyCard(t, "One step left",
+      "The Plan tab is installed, but your agent can't find the architect command yet. Run this once in a terminal. It links the command and adds the /architect skill to Claude Code.",
+      code(t, "node " + tildePath(MOD_DIR()) + "/bin/architect.mjs setup")));
+  }
   let extra;
   if (list == null) extra = div().text_size(12).text_color(t.dim).child("Looking for plans in this space…");
   else if (!list.length) extra = v_flex().gap(8).child(div().text_size(12).text_color(t.dim).child("No plan in the folders of this space. From an agent's worktree:")).child(code(t, "architect open"));

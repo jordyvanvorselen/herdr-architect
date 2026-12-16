@@ -14,10 +14,12 @@ case "${1:-}" in
   *) echo "Usage: uninstall.sh [--purge]   --purge also deletes drafts, reviewed versions and preferences" >&2; exit 2 ;;
 esac
 
-if [ -L "$link" ] && [ "$(readlink "$link")" = "$dst/bin/architect.mjs" ]; then
-  rm "$link"
-  echo "removed $link"
-fi
+case "$(readlink "$link" 2>/dev/null || true)" in
+  */mods/architect/bin/architect.mjs)
+    rm "$link"
+    echo "removed $link"
+    ;;
+esac
 
 if [ -L "$skill" ]; then
   echo "note: $skill is a link, left as it is"

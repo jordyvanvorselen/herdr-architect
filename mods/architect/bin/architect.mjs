@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +24,7 @@ Commands:
   open [plan]               open the plan in Herdr's Plan tab [--dry-run]
   init [plan]               write a skeleton plan [--force]
   guide                     print the path of the authoring guide (AGENTS.md)
+  setup                     link ~/.local/bin/architect and install the Claude Code skill
 
 The plan defaults to ./${DEFAULT_PLAN}.`;
 
@@ -165,7 +166,46 @@ function guide(_planPath, _opts, out) {
   return 0;
 }
 
-const COMMANDS = { check, render, open, init, guide };
+function statOrNull(path) {
+  try { return lstatSync(path); } catch { return null; }
+}
+
+/** Finishes an install of which only the mod folder was copied. Leaves files of the same name alone when they are not ours. */
+function setup(_planPath, _opts, out) {
+  const home = process.env.HOME;
+  if (!home) throw new UsageError("HOME is not set.");
+  const bin = join(MOD_DIR, "bin/architect.mjs");
+  const binDir = join(home, ".local/bin"), link = join(binDir, "architect");
+  const current = statOrNull(link);
+  if (current && !(current.isSymbolicLink() && readlinkSync(link).endsWith("/architect/bin/architect.mjs"))) {
+    out.log(`note: ${link} is another program, left as it is. Run architect as: node ${bin}`);
+  } else {
+    chmodSync(bin, 0o755);
+    mkdirSync(binDir, { recursive: true });
+    if (current) rmSync(link);
+    symlinkSync(bin, link);
+    out.log(`linked ${link} -> ${bin}`);
+  }
+
+  const claude = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+  const skillDir = join(claude, "skills/architect"), skill = join(skillDir, "SKILL.md");
+  const there = statOrNull(skillDir);
+  if (!existsSync(claude)) out.log(`note: no Claude Code folder at ${claude}, so the /architect skill was not installed`);
+  else if (there?.isSymbolicLink()) out.log(`note: ${skillDir} is a link, left as it is`);
+  else if (there && !(existsSync(skill) && readFileSync(skill, "utf8").includes("architect guide"))) out.log(`note: ${skillDir} is another skill, left as it is`);
+  else {
+    mkdirSync(skillDir, { recursive: true });
+    copyFileSync(join(MOD_DIR, "skill/SKILL.md"), skill);
+    out.log(`installed the /architect skill in ${skillDir}`);
+  }
+
+  if (!tools.d2()) out.log("note: d2 is not installed; diagrams need it (brew install d2)");
+  if (!tools.rsvg()) out.log("note: rsvg-convert is not installed; PNG output and sharp zoom need it (brew install librsvg)");
+  if (!(process.env.PATH ?? "").split(":").includes(binDir)) out.log(`note: ${binDir} is not on your PATH, so the architect command will not be found`);
+  return 0;
+}
+
+const COMMANDS = { check, render, open, init, guide, setup };
 
 /** Runs the CLI and returns the exit code. `out` collects output: {log(line), err(line)}. */
 export function main(argv, out = { log: (s) => console.log(s), err: (s) => console.error(s) }) {
