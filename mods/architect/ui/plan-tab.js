@@ -143,16 +143,13 @@ export class PlanTab {
     }
     const themeText = this.themeText();
     if (!force && text === this.text && themeText === this.lastTheme) return;
-    const planChanged = text !== this.text;
     this.text = text;
     this.lastTheme = themeText;
     this.plan = parsePlan(text);
     this.status = "ready";
     this.viewIndex = Math.max(0, Math.min(this.viewIndex, this.plan.views.length - 1));
-    if (planChanged) {
-      const next = pruneDraft(bumpVersion(this.session, shortHash(text)), this.plan);
-      if (next !== this.session) { this.session = next; await this.saveSession(); }
-    }
+    const next = pruneDraft(bumpVersion(this.session, shortHash(text)), this.plan);
+    if (next !== this.session) { this.session = next; await this.saveSession(); }
     cx.notify();
     await this.compileAll(gen, themeText, cx);
     if (gen !== this.gen) return;
@@ -377,6 +374,8 @@ export class PlanTab {
       const decisions = Object.keys(session.chosen).length, comments = session.comments.length;
       this.session = recordSend(this.session, { kind: kind === "approve" ? "approval" : "review", hash, terminal: address, decisions, comments });
       await this.saveSession();
+      // A revision saved while the send was still finishing was loaded before there was a version to compare it with.
+      if (this.text !== text) await this.load(cx, true);
       const who = this.originState().label ?? address;
       notify({ title: kind === "approve" ? `Approved v${session.version}` : `Review of v${session.version} sent`, body: `Sent to ${who}.`, level: "success", timeout: 4000 });
     } catch (e) {

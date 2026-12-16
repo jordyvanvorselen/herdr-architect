@@ -23,6 +23,14 @@ describe("versions", () => {
     assert.equal(baseVersion(v2), 1, "v2 is compared with v1, the version the person reviewed");
   });
 
+  test("a revision saved while the send was still finishing counts once the send is recorded, and only once", () => {
+    const sending = bumpVersion(emptySession(), "bbbb");
+    assert.equal(sending.version, 1, "nothing was sent yet");
+    const v2 = bumpVersion(recordSend(sending, { kind: "review", hash: "aaaa", terminal: "t1" }), "bbbb");
+    assert.equal(v2.version, 2);
+    assert.equal(bumpVersion(v2, "bbbb"), v2, "loading the same text again changes nothing");
+  });
+
   test("an unchanged plan after a send keeps its version and shows no diff", () => {
     const sent = recordSend(emptySession(), { kind: "approval", hash: "aaaa", terminal: "t1" });
     assert.equal(bumpVersion(sent, "aaaa"), sent);
