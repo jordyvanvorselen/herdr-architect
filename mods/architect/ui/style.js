@@ -58,7 +58,7 @@ export function button(t, id, text, onClick, { kind = "quiet", enabled = true, s
 }
 
 /** A square icon-only button for toolbars. */
-export function iconButton(t, id, name, onClick, { title = null, enabled = true } = {}) {
+export function iconButton(t, id, name, onClick, { enabled = true } = {}) {
   return div().id(id).w(26).h(26).flex().items_center().justify_center().rounded(6)
     .when(enabled, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((ev, cx) => onClick(ev, cx)))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())

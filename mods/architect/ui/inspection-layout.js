@@ -2,8 +2,9 @@
 // publish notice and the empty screens. The centre is the Plan tab's; the right column is in findings.js.
 import { lintSummary } from "../core/lint.js";
 import { changedViewIds } from "../core/diff.js";
-import { publishState, ago, defaultVerdict, reviewVerdict } from "../core/session.js";
+import { ago, defaultVerdict, reviewVerdict } from "../core/session.js";
 import { viewTree, prSize } from "../core/inspection-view.js";
+import { commitsSince } from "../core/claims.js";
 import { verdictOptions, VERDICT_LABELS } from "../core/publish.js";
 import { div, h_flex, v_flex, alpha, sectionLabel, dot, icon, button, iconButton, pill } from "./style.js";
 import { renderFrame, centred, emptyCard, code } from "./layout.js";
@@ -61,6 +62,8 @@ function rail(tab, t, width) {
   const size = prSize(tab.diffMap);
   const round = Math.max(s?.round ?? 1, ins.round ?? 1);
   const branches = ins.base && ins.head ? `${ins.head} → ${ins.base}` : null;
+  const since = ins.published.length ? commitsSince(ins, tab.record) : null;
+  const summary = since && ins.summary?.includes(since) ? ins.summary.replace(since + ".", "").replace(since, "").trim() || null : ins.summary;
   return v_flex().id("rail").w(width).flex_none().h_full().bg(t.chrome ?? t.surface).border_r(1).border_color(t.border)
     .child(v_flex().id("rail-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(20).pt(24).pb(16)
       .child(h_flex().gap(8).items_center().pb(10)
@@ -69,9 +72,10 @@ function rail(tab, t, width) {
         .when(tab.baseVersion != null, (el) => el.child(div().text_size(11).text_color(t.dim).child("since round " + tab.baseVersion))))
       .child(div().text_size(16).font_semibold().line_height(1.35).child(ins.prTitle || "Untitled pull request"))
       .child(v_flex().pt(8).gap(3)
+        .when(!!since, (el) => el.child(h_flex().gap(6).items_center().child(dot(t.accent, 6)).child(div().text_size(12).text_color(t.foreground).child(since))))
         .when(!!size, (el) => el.child(div().text_size(12).text_color(t.muted).child(size)))
         .when(!!branches, (el) => el.child(div().text_size(11.5).text_color(t.dim).truncate().child(branches))))
-      .when(!!ins.summary, (el) => el.child(div().pt(10).text_size(12).line_height(1.5).text_color(t.muted).child(ins.summary)))
+      .when(!!summary, (el) => el.child(div().pt(10).text_size(12).line_height(1.5).text_color(t.muted).child(summary)))
       .child(div().h(26))
       .child(sectionLabel(t, "Views", ins.views.length))
       .child(v_flex().gap(2).children(viewTree(ins.views).map((n) => {
@@ -104,8 +108,8 @@ function shortPath(tab) {
 // ---------- footer ----------
 
 function footer(tab, t) {
-  const ins = tab.inspection, s = tab.session;
-  const state = s ? publishState(ins, s) : { enabled: false, label: "Publish review", summary: "", counts: {} };
+  const s = tab.session;
+  const state = s ? tab.publishState() : { enabled: false, label: "Publish review", summary: "", counts: {} };
   const issues = tab.issues ?? [];
   const errors = issues.filter((i) => i.severity === "error").length;
   const lintColor = !tab.issues ? t.dim : errors ? t.ansi1 : issues.length ? t.ansi3 : t.ansi2;
@@ -114,13 +118,14 @@ function footer(tab, t) {
   const enabled = state.enabled && !busy;
   const last = s?.published;
   return h_flex().h(60).flex_none().px(20).gap(18).items_center().bg(t.chrome ?? t.surface).border_t(1).border_color(t.border)
-    .child(counts(tab, t, state))
+    .child(counts(t, state))
     .child(div().w(1).h(20).bg(t.border))
     .child(h_flex().id("lint").gap(7).items_center().px(8).h(28).rounded(7)
       .when(issues.length > 0, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { tab.showIssues = !tab.showIssues; cx.notify(); }))
       .child(icon(errors ? "alert" : "check", lintColor, 13))
       .child(div().text_size(12).text_color(issues.length ? t.foreground : t.muted).child(tab.issues ? (issues.length ? lintSummary(issues) : "Checks pass") : "Checking…")))
     .child(div().flex_1())
+    .when(tab.fakeGh(), (el) => el.child(pill(t, "Test mode: fake GitHub", { color: t.ansi5 })))
     .when(!!last && !busy, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(
       `Round ${last.round} published · ${VERDICT_LABELS[last.verdict] ?? "resolved"} · ${ago(last.at)}`)))
     .child(h_flex().flex_none()
@@ -138,7 +143,7 @@ function footer(tab, t) {
         .child(icon("chevron-down", enabled ? t.solid_foreground : t.dim, 13))));
 }
 
-function counts(tab, t, state) {
+function counts(t, state) {
   const c = state.counts ?? {};
   const undecided = c.undecided ?? 0;
   return h_flex().gap(10).items_center().min_w(0)
@@ -185,13 +190,13 @@ function notice(tab, t) {
   }
   const n = tab.notice;
   if (!n) return null;
-  const tone = n.kind === "error" ? t.ansi1 : n.kind === "warning" ? t.ansi3 : t.ansi2;
+  const tone = n.kind === "error" ? t.ansi1 : n.kind === "warning" ? t.ansi3 : n.kind === "info" ? t.accent : t.ansi2;
   const actions = [];
   if (n.command) actions.push(code(t, n.command));
   if (n.url) actions.push(button(t, "notice-open", n.kind === "error" ? "Open on GitHub" : "View the review", () => tab.openUrl(n.url), { size: "sm" }));
   if (n.kind === "error") actions.push(button(t, "notice-retry", "Try again", (_e, cx) => tab.pressPublish(cx), { size: "sm", kind: "primary" }));
   actions.push(iconButton(t, "notice-close", "close", (_e, cx) => { tab.notice = null; cx.notify(); }));
-  return strip(t, tone, icon(n.kind === "error" ? "alert" : "check", tone, 15), n.title, n.message, actions);
+  return strip(t, tone, icon(n.kind === "error" ? "alert" : n.kind === "info" ? "doc" : "check", tone, 15), n.title, n.message, actions);
 }
 
 function strip(t, tone, mark, title, message, actions) {

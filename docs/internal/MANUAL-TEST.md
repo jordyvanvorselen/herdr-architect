@@ -51,3 +51,23 @@ The fake gh posts nothing. Never press Publish on a real PR as part of this test
 | I13 | Delete `.architect/inspect-214.diff` | Within a second the column shows "The stored diff is missing" with the gh command; popups say where they land once the diff is stored |
 | I14 | Quit and reopen Herdr | Same view, kept/dismissed findings, comments, seen marks and verdict |
 | I15 | Command palette: "Architect: open inspection" in a space with two inspections | A list with PR number and title; clicking one opens it |
+
+# Manual test: Plan vs actual and round 2 (5 minutes)
+
+Setup as above, with the fake gh. For Plan vs actual use `examples/inspect-rate-limiter` (or `test/fixtures/inspect-plan-vs-actual`
+with a `- plan:` line and two `- decision` lines added under its Plan vs actual view). For round 2 use `test/fixtures/inspect-round2`;
+add `"others":["C4"]` to the props to have the fake gh say someone else started C4. Never press Publish on a real PR.
+
+| # | Do | Expect |
+|---|---|---|
+| I16 | Open the Plan vs actual view | Right column is "Drift": plan version and approval date, "This PR: steps …", the tally ✓ ~ ✗ +; cards under Missing, Built differently, Unplanned; "As planned" collapsed; decisions with honoured / not honoured. In the diagram a missing part has a dashed red outline, an unplanned one a heavy purple border, every judged part a tag that covers no label; the legend names the four verdicts |
+| I17 | Click a drift card, then press n, y, x | The object is outlined; n moves to the next card; y turns it into "Will comment" (footer "1 AI kept"), x dismisses; Publish lists the kept drift item like any comment |
+| I18 | Click "Comment" on a drift item that has no finding (or on a box) | The comment popup for that object opens; the comment lands like any other |
+| I19 | Open the round-2 inspection | Rail: "Round 2", "3 commits since your review"; right column "Published in round 1" with the tally, Not fixed and Disputed first, Fixed as stated collapsed with "1 to resolve · show" |
+| I20 | Press n, then f; type a reply, ⌘↵ | The card shows "Your follow-up"; footer "1 follow-up · …"; reopening (f or the button) edits it, Remove withdraws it |
+| I21 | On a disputed card press a (or click Let it go); on a fixed-differently card click Accept | Pressed state; "Resolve the thread when you publish" ticked under it; footer counts the threads to resolve; a second press undoes it |
+| I22 | Open Fixed as stated, untick "Resolve the thread…" | Footer count drops by one; Approve stops being the default |
+| I23 | Press Publish | The confirm lists the reply and the threads to resolve; C4 (others) is unticked and disabled with "Started by …"; the C4 card in the column now says it can't be resolved here, and the footer stops counting it |
+| I24 | Publish in the dialog | Toast and strip; the column's top card reads "Round 2 published" with View on GitHub and "What's next"; sent follow-ups read "Follow-up sent", resolved threads "Resolved on GitHub"; the button reads "Round 2 published" |
+| I25 | Round transition: publish round 1 on `inspect-small`, then copy `inspect-round2/inspect-412.md` and `.diff` over it | Without touching the tab: strip "Round 2 is here", the tab lands on Review vs actual, rail dots on both views, no selection or kept finding from round 1 left, the publish button reads "Publish round 2 · …" |
+| I26 | With the confirm or a popup open, close the tab | The dialog or popup closes with it |

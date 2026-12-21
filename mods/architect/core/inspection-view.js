@@ -149,7 +149,7 @@ export function landing(inspection, diff, { objectId = null, viewId = null, find
  * files as {path, status, additions, deletions}, then "Not in any module" for changed files no group claims, so nothing is
  * hidden. Empty for views without file groups.
  */
-export function moduleFiles(inspection, diff, view, session) {
+export function moduleFiles(_inspection, diff, view, session) {
   if (!view || !diff?.files?.length || !(view.files?.length || view.aside?.length)) return [];
   const groupsOf = (list, aside) => list.map((g) => ({ objectId: g.objectId, aside, files: filesMatching(diff, g.patterns) }));
   const merged = new Map();

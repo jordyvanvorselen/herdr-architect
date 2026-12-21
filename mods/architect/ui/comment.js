@@ -8,7 +8,7 @@ import { modKey } from "./files.js";
 import { div, h_flex, v_flex, button, icon, alpha } from "./style.js";
 
 export class CommentPopup {
-  init(view, cx) {
+  init(_view, cx) {
     const p = props() ?? {};
     this.p = p;
     this.text = p.text ?? "";
@@ -20,7 +20,11 @@ export class CommentPopup {
       this.choice = i < 0 ? this.options.length - 1 : i;
     }
     this.picking = false;
-    const placeholder = p.mode === "finding" ? "The comment as it will be published" : p.mode === "inspection" ? "What should the author change or explain?" : "What should the agent change or explain?";
+    const placeholder = {
+      finding: "The comment as it will be published",
+      inspection: "What should the author change or explain?",
+      "follow-up": "Your reply, in the same thread on GitHub",
+    }[p.mode] ?? "What should the agent change or explain?";
     this.area = TextareaState.new({ placeholder, value: this.text, rows: 4 });
     this.area.set_soft_wrap(true);
     this.area.on("change", (_e, cx) => {
@@ -44,6 +48,10 @@ export class CommentPopup {
       post(p.key, { type: "finding-edit", id: p.id, text: this.text });
       return closeOverlay(p.overlay);
     }
+    if (p.mode === "follow-up") {
+      if (this.text.trim() || p.editing) post(p.key, { type: "follow-up", id: p.id, text: this.text });
+      return closeOverlay(p.overlay);
+    }
     if (!this.text.trim() && !p.editing) return this.cancel();
     const msg = { type: "comment", id: p.id, target: p.target, text: this.text };
     // Only a place the person picked is stored; the proposed one keeps following the agent's anchors.
@@ -54,6 +62,7 @@ export class CommentPopup {
 
   remove() {
     if (this.p.mode === "finding") post(this.p.key, { type: "finding-edit", id: this.p.id, text: "" });
+    else if (this.p.mode === "follow-up") post(this.p.key, { type: "follow-up", id: this.p.id, text: "" });
     else post(this.p.key, { type: "delete", id: this.p.id });
     closeOverlay(this.p.overlay);
   }
@@ -71,6 +80,7 @@ export class CommentPopup {
   title() {
     const p = this.p;
     if (p.mode === "finding") return "Edit finding";
+    if (p.mode === "follow-up") return p.editing ? "Edit follow-up" : "Follow up on " + String(p.about ?? "").split(":")[0];
     if (p.mode === "inspection") return p.editing ? "Edit comment" : "Comment on " + shortAbout(p.about);
     return p.editing ? "Edit comment" : "Comment";
   }
@@ -79,6 +89,7 @@ export class CommentPopup {
     const t = theme(), p = this.p;
     const ready = !!this.text.trim();
     const finding = p.mode === "finding";
+    const follow = p.mode === "follow-up";
     const changedText = finding && this.text.trim() !== String(p.original ?? "").trim();
     return v_flex().id("comment").size_full().p(16).gap(10).bg(t.popover).text_color(t.foreground)
       .track_focus(this.handle)
@@ -95,13 +106,25 @@ export class CommentPopup {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(Textarea.new(this.area).size_full().text_size(13).text_color(t.foreground)))
       .when(p.mode === "inspection" || finding, (el) => el.child(this.landingBlock(t)))
+      .when(follow, (el) => el.child(this.threadBlock(t)))
       .child(h_flex().gap(8).items_center()
-        .child(div().text_size(11).text_color(t.dim).child(finding ? "Saving keeps the finding" : modKey() + "↵ to save"))
+        .child(div().text_size(11).text_color(t.dim).child(finding ? "Saving keeps the finding" : follow ? modKey() + "↵ to save · sent when you publish" : modKey() + "↵ to save"))
         .child(div().flex_1())
         .when(finding && changedText && !!p.original, (el) => el.child(button(t, "c-reset", "Use the agent's text", () => this.remove(), { kind: "ghost", size: "sm" })))
-        .when(!finding && !!p.editing, (el) => el.child(button(t, "c-delete", "Delete", () => this.remove(), { kind: "ghost", size: "sm" })))
+        .when(!finding && !!p.editing, (el) => el.child(button(t, "c-delete", follow ? "Remove" : "Delete", () => this.remove(), { kind: "ghost", size: "sm" })))
         .child(button(t, "c-cancel", "Cancel", () => this.cancel(), { size: "sm" }))
-        .child(button(t, "c-save", finding ? "Save and keep" : p.editing ? "Save" : "Add comment", () => this.save(), { kind: "primary", size: "sm", enabled: ready || (!!p.editing && !finding) })));
+        .child(button(t, "c-save", finding ? "Save and keep" : follow ? "Save follow-up" : p.editing ? "Save" : "Add comment", () => this.save(), { kind: "primary", size: "sm", enabled: ready || (!!p.editing && !finding) })));
+  }
+
+  /** For a follow-up: what was asked and what the author replied, so the reply can be written without looking it up. */
+  threadBlock(t) {
+    const p = this.p;
+    const line = (label, text, color) => h_flex().gap(8).items_start()
+      .child(div().w(46).flex_none().text_size(11.5).text_color(t.dim).child(label))
+      .child(div().flex_1().min_w(0).text_size(11.5).line_height(1.45).text_color(color).truncate().child(text));
+    return v_flex().gap(4).flex_none().px(8).py(7).rounded(7).bg(t.raised).border_1().border_color(t.border)
+      .child(line("Asked", p.asked || "(not copied)", t.foreground))
+      .child(line("Reply", p.reply || "No reply from the author", p.reply ? t.muted : t.dim));
   }
 
   landingBlock(t) {

@@ -139,7 +139,7 @@ export function matchViewsByIdentity(beforeViews, afterViews, { beforeHits = {},
     }
   }
   candidates.sort((x, y) => y.score - x.score);
-  for (const { after, before, score } of candidates) if (!pairs.has(after) && freeBefore.has(before)) take(after, before);
+  for (const { after, before } of candidates) if (!pairs.has(after) && freeBefore.has(before)) take(after, before);
 
   return (after) => pairs.get(after) ?? null;
 }

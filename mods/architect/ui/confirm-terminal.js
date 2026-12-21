@@ -4,7 +4,7 @@ import { post } from "./bus.js";
 import { div, h_flex, v_flex, button, icon } from "./style.js";
 
 export class ConfirmTerminal {
-  init(view, cx) {
+  init(_view, cx) {
     this.p = props() ?? {};
     this.handle = cx.focus_handle();
     this.handle.focus();

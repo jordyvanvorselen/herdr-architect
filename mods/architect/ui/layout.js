@@ -5,7 +5,7 @@ import { changedViewIds, viewBanner } from "../core/diff.js";
 import { lintSummary } from "../core/lint.js";
 import { INSTALL_URLS } from "../core/tools.js";
 import { sendState, ago, checksWarning } from "../core/session.js";
-import { div, h_flex, v_flex, alpha, statusColor, changeColor, sectionLabel, dot, icon, button, iconButton, pill, divider } from "./style.js";
+import { div, h_flex, v_flex, alpha, statusColor, changeColor, sectionLabel, dot, icon, button, iconButton, pill } from "./style.js";
 import { MOD_DIR, modKey, tildePath } from "./files.js";
 import { renderDiagram, diagramCard, onWindowMove, onWindowUp, uiZoom } from "./diagram.js";
 import { windowToMod } from "../core/viewport.js";
@@ -20,7 +20,7 @@ export function renderTab(tab, t, cx) {
  * The frame both document tabs share: status screens, then rail | centre | side over the footer. `parts` supplies what
  * differs by document type: rail, side, footer, the empty screens, and an optional floating `overlay` (a menu).
  */
-export function renderFrame(tab, t, cx, parts) {
+export function renderFrame(tab, t, _cx, parts) {
   const { rail, side, footer, noDocument, waiting, loading, overlay = null, notice = null } = parts;
   const root = v_flex().id("architect").relative().size_full().bg(t.background).text_color(t.foreground).text_size(13)
     .track_focus(tab.handle)
@@ -37,7 +37,7 @@ export function renderFrame(tab, t, cx, parts) {
   return root
     .child(h_flex().flex_1().min_h(0).w_full()
       .child(rail(tab, t, narrow ? 216 : RAIL))
-      .child(centre(tab, t, cx))
+      .child(centre(tab, t))
       .child(side(tab, t, narrow ? 288 : SIDE)))
     .when(tab.showIssues && (tab.issues?.length ?? 0) > 0, (el) => el.child(issuesPanel(tab, t)))
     .when(!!notice, (el) => { const n = notice(tab, t); return n ? el.child(n) : el; })
@@ -45,7 +45,7 @@ export function renderFrame(tab, t, cx, parts) {
     .when(!!overlay, (el) => el.child(overlay(tab, t)));
 }
 
-export function centred(t, child) {
+export function centred(_t, child) {
   return div().size_full().flex().items_center().justify_center().p(40).child(child);
 }
 
@@ -137,7 +137,7 @@ function shortPath(tab) {
 
 // ---------- centre ----------
 
-function centre(tab, t, cx) {
+function centre(tab, t) {
   const plan = tab.plan;
   const box = v_flex().id("centre").flex_1().min_w(0).h_full()
     .on_size_change((size, cx) => { tab.centreSize = size; cx.notify(); });
@@ -217,8 +217,10 @@ function sourceBlock(t, source) {
 
 function legend(tab, t) {
   const item = (kind, text) => h_flex().gap(6).items_center().child(dot(changeColor(t, kind), 7)).child(div().child(text));
-  return h_flex().pt(12).gap(16).items_center().text_size(11.5).text_color(t.dim)
+  return h_flex().pt(12).gap(16).flex_wrap().items_center().text_size(11.5).text_color(t.dim)
     .child(item("new", "new")).child(item("changed", "changed")).child(item("removed", "removed"))
+    .children((tab.verdictLegend?.(tab.plan.views[tab.viewIndex]) ?? []).map((v) => h_flex().gap(5).items_center()
+      .child(div().text_size(12).font_semibold().text_color(v.color).child(v.symbol)).child(div().child(v.text))))
     .child(div().flex_1())
     .child(div().child(tab.tools && !tab.tools.rsvg ? "Install librsvg (rsvg-convert) for sharper zoom" : tab.legendHint ?? `Click a box or an arrow to comment  ·  ${modKey()}scroll or pinch to zoom`));
 }
@@ -279,7 +281,7 @@ function commentCard(tab, t, c, i) {
     .child(div().text_size(12.5).line_height(1.45).child(c.text));
 }
 
-function targetShort(tab, target = {}) {
+function targetShort(_tab, target = {}) {
   if (target.step != null) return `Step ${target.step}`;
   if (target.decision) return target.decision;
   if (target.view) return target.object ? `${target.view} · ${target.label ?? target.object}` : `${target.view} · whole view`;
@@ -346,7 +348,7 @@ function issuesPanel(tab, t) {
       .child(div().flex_1().text_size(10.5).font_semibold().text_color(t.dim).child("CHECKS  ·  THE SAME AS architect check"))
       .child(iconButton(t, "issues-close", "close", (_e, cx) => { tab.showIssues = false; cx.notify(); })))
     .child(v_flex().id("issues-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(20).pb(12).gap(6)
-      .children(rows.map((i, n) => h_flex().gap(10).items_start()
+      .children(rows.map((i) => h_flex().gap(10).items_start()
         .child(div().pt(1).child(pill(t, i.severity === "error" ? "error" : "warning", { color: i.severity === "error" ? t.ansi1 : t.ansi3 })))
         .child(div().w(36).flex_none().pt(1).text_size(11).text_color(t.dim).child(i.where === "plan" ? "" : i.where))
         .child(div().flex_1().min_w(0).text_size(12).line_height(1.45).child(i.message)))));

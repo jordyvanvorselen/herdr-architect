@@ -32,7 +32,8 @@ const VIEW_KINDS_WITH_VERDICTS = Object.freeze({ "plan vs actual": "plan", "revi
 const FINDING_FIELDS = Object.freeze(["anchor", "object", "real", "unfixed", "fix", "verdict"]);
 const PUBLISHED_FIELDS = Object.freeze(["thread", "verdict", "reply", "actual", "anchor", "object"]);
 const RECORD_FIELDS = Object.freeze(["round", "author", "placement", "source", "url", "reply-to", "resolved"]);
-const VIEW_LIST_LINE = /^\s*[-*+]\s+(anchor|verdict|files|aside)\s+(.+?)\s*:\s*(.*)$/i;
+const VIEW_LIST_LINE = /^\s*[-*+]\s+(anchor|verdict|files|aside|decision)\s+(.+?)\s*:\s*(.*)$/i;
+const PLAN_LINE = /^\s*[-*+]\s+plan\s*:\s*(.+)$/i;
 
 function canonicalSection(name) {
   return INSPECTION_SECTIONS.find((s) => s.toLowerCase() === name.trim().toLowerCase()) ?? null;
@@ -106,24 +107,44 @@ function parseHeader(title, preamble) {
   return { ...meta, summary: summary.join("\n").trim() || null };
 }
 
+/**
+ * "honoured, runs in ExportJobs" -> {honoured: true, note: "runs in ExportJobs"}; "not honoured" -> false. The symbols ✓ and ✗
+ * are accepted too. `honoured` is null when the text is neither.
+ */
+export function parseHonoured(text) {
+  const raw = String(text ?? "").trim();
+  const m = /^(not\s+honou?red|honou?red|✓|✗)(?=$|[\s,;:.\-–—(])[\s,;:.\-–—]*(.*)$/i.exec(raw);
+  if (!m) return { honoured: null, note: raw || null, raw };
+  const word = m[1].toLowerCase();
+  return { honoured: word === "✓" || word.startsWith("honou"), note: m[2].trim() || null, raw };
+}
+
 function parseInspectionView(block, index) {
   const lists = [];
   const rest = [];
+  let plan = null;
   for (const l of block.body) {
-    const m = !(l.inFence || l.fenceOpen || l.fenceClose) && VIEW_LIST_LINE.exec(l.raw);
+    const code = l.inFence || l.fenceOpen || l.fenceClose;
+    const m = !code && VIEW_LIST_LINE.exec(l.raw);
+    const p = !code && !m && PLAN_LINE.exec(l.raw);
     if (m) lists.push({ key: m[1].toLowerCase(), objectId: m[2].trim().replace(/^`|`$/g, ""), value: m[3].trim(), line: l.n });
+    else if (p && !plan) plan = { raw: p[1].trim(), line: l.n };
     else rest.push(l);
   }
   const view = parseView({ ...block, body: rest }, index);
   const verdictKind = verdictKindOf(view);
-  const anchors = [], verdicts = [], files = [], aside = [];
+  const anchors = [], verdicts = [], files = [], aside = [], decisions = [];
   for (const item of lists) {
     const base = { objectId: item.objectId, line: item.line };
     if (item.key === "anchor") anchors.push({ ...base, anchor: parseAnchor(item.value) });
     else if (item.key === "verdict") verdicts.push({ ...base, ...parseVerdict(item.value, verdictKind) });
+    else if (item.key === "decision") {
+      const [id, ...label] = item.objectId.split(/\s+/);
+      decisions.push({ id: id.replace(/[:.]$/, ""), label: label.join(" ").trim() || null, line: item.line, ...parseHonoured(item.value) });
+    }
     else (item.key === "files" ? files : aside).push({ ...base, patterns: splitPatterns(item.value) });
   }
-  return { ...view, verdictKind, anchors, verdicts, files, aside };
+  return { ...view, verdictKind, anchors, verdicts, files, aside, decisions, plan };
 }
 
 /** Splits an entry's body into its "- key: value" fields (known keys, at the top) and the text after them. */

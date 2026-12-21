@@ -8,7 +8,7 @@ import { confirmWith } from "./publisher.js";
 import { div, h_flex, v_flex, alpha, button, icon, pill } from "./style.js";
 
 export class ConfirmPublish {
-  init(view, cx) {
+  init(_view, cx) {
     this.p = props() ?? {};
     this.shelf = unstash(this.p.key);
     this.verdict = null;

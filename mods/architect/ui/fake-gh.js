@@ -2,7 +2,28 @@
 // goes well, so the confirm, the progress and the success state can be looked at without touching a real pull request.
 const ok = (data) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 
-export function fakeGh({ pr, commit = null, own = false, fail = null }) {
+/**
+ * Whether a tab publishes against this fake instead of gh. Only a tab opened with props {debug: true, simulate: "fake-gh"}
+ * does: the palette entries (mod.json) and `architect open` (core/open.js openProps) never pass debug, and test/fake-gh.test.mjs
+ * keeps it that way. `debug` is the tab's own reading of props.debug, passed so both must agree.
+ */
+export function fakeGhWanted(p, debug = p?.debug === true) {
+  return debug === true && p?.debug === true && p?.simulate === "fake-gh";
+}
+
+/** Review threads as GitHub returns them, one per published comment; `others` lists the comment ids someone else started. */
+function threadNodes(published, others) {
+  return published.filter((c) => c.thread).map((c) => {
+    const mine = !others.includes(c.id);
+    return {
+      id: c.thread, isResolved: false, isOutdated: false, subjectType: "FILE", path: c.anchor?.path ?? null, line: null, originalLine: null, diffSide: "RIGHT",
+      viewerCanResolve: true, viewerCanReply: true, resolvedBy: null,
+      comments: { totalCount: 1, nodes: [{ id: "IC_" + c.id, url: null, body: c.quote ?? "", viewerDidAuthor: mine, author: { login: mine ? "you" : "maria" }, replyTo: null, pullRequestReview: { id: "PRR_round1", state: "COMMENTED" } }] },
+    };
+  });
+}
+
+export function fakeGh({ pr, commit = null, own = false, fail = null, published = [], others = [] }) {
   const posted = [];
   return async (_cmd, args, { readInput }) => {
     await new Promise((r) => r());
@@ -17,7 +38,7 @@ export function fakeGh({ pr, commit = null, own = false, fail = null }) {
         headRefOid: commit ?? "0".repeat(40), baseRefOid: "1".repeat(40), viewerDidAuthor: own, author: { login: "author" }, reviews: { nodes: [] },
       } } } });
     }
-    if (name.startsWith("threads-read") || name.startsWith("read-back")) return ok({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
+    if (name.startsWith("threads-read") || name.startsWith("read-back")) return ok({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: threadNodes(published, others) } } } } });
     if (name === "start") return ok({ data: { addPullRequestReview: { pullRequestReview: { id: "PRR_fake", state: "PENDING" } } } });
     if (name.startsWith("threads-") || name.startsWith("replies-") || name.startsWith("resolve-")) {
       const data = {};

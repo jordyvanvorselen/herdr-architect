@@ -139,6 +139,7 @@ export function emptyInspectionSession() {
     verdict: null, // chosen review verdict; null follows defaultVerdict
     threads: {}, // published comment id -> {action: "follow-up"|"accept"|"let-go"|null, text?, resolve?}
     published: null, // {round, hash, at, verdict, findings: [ids], comments, replies, resolved, url}
+    threadsSent: null, // {round, resolved: [published ids], replied: [published ids]}: what this round already did to threads
     history: [],
   };
 }
@@ -160,8 +161,23 @@ export function parseInspectionSession(text) {
  */
 export function bumpRound(session, inspectionHash) {
   const p = session.published;
-  if (p && session.round === p.round && inspectionHash !== p.hash) return { ...session, round: p.round + 1, findings: {}, seen: [] };
+  if (p && session.round === p.round && inspectionHash !== p.hash) return { ...session, round: p.round + 1, findings: {}, seen: [], threads: {}, verdict: null };
   return session;
+}
+
+/**
+ * The round the inspection's header names, when it is ahead of the draft and nothing went out in the draft's round: an
+ * inspection opened for the first time in round 2 is round 2, not round 1.
+ */
+export function adoptRound(session, inspectionRound) {
+  const round = +inspectionRound || 1;
+  if (round <= session.round || publishedThisRound(session)) return session;
+  return { ...session, round };
+}
+
+/** Whether a review (or resolves) went out in the current round: the tab then shows its calm "published" state. */
+export function publishedThisRound(session) {
+  return !!(session.published && session.published.round === session.round);
 }
 
 /** The round the current one is compared with ("Since round 1"), or null while nothing was published before it. */
@@ -169,8 +185,8 @@ export function baseRound(session) {
   return session.published && session.round > session.published.round ? session.published.round : null;
 }
 
-function publishedThisRound(session, findingId) {
-  return !!(session.published && session.published.round === session.round && session.published.findings?.includes(findingId));
+function findingPublishedThisRound(session, findingId) {
+  return publishedThisRound(session) && !!session.published.findings?.includes(findingId);
 }
 
 /**
@@ -178,7 +194,7 @@ function publishedThisRound(session, findingId) {
  * Findings the agent triaged as not real start dismissed. `text` is what would be published: the person's edit or the body.
  */
 export function findingDecision(session, finding) {
-  if (publishedThisRound(session, finding.id)) return { state: "published", text: finding.body, edited: false };
+  if (findingPublishedThisRound(session, finding.id)) return { state: "published", text: finding.body, edited: false };
   const own = session.findings[finding.id];
   const text = own?.text ?? finding.body;
   if (own?.state) return { state: own.state, text, edited: own.text !== undefined && own.text !== finding.body };
@@ -260,6 +276,9 @@ export function chooseVerdict(session, verdict) {
  * and can be unticked. `settled` means the person considers the matter closed.
  */
 export function threadDecision(session, published) {
+  const sent = session.threadsSent?.round === session.round ? session.threadsSent : {};
+  if (sent.resolved?.includes(published.id) || published.record?.resolved) return { action: "resolved", text: null, resolve: false, settled: true, done: true };
+  if (sent.replied?.includes(published.id)) return { action: "replied", text: null, resolve: false, settled: false, done: true };
   const own = session.threads[published.id] ?? {};
   if (own.action === "follow-up") return { action: "follow-up", text: own.text ?? "", resolve: false, settled: false };
   if (own.action === "accept" || own.action === "let-go") return { action: own.action, text: null, resolve: own.resolve !== false, settled: true };
@@ -312,7 +331,7 @@ function draftComments(session) {
  * no finding kept and no new comment of the person's own.
  */
 export function defaultVerdict(inspection, session) {
-  if (!inspection.published.length) return "comment";
+  if (!inspection.published.length || publishedThisRound(session)) return "comment";
   const settled = inspection.published.every((c) => threadDecision(session, c).settled);
   const raised = inspection.findings.some((f) => findingDecision(session, f).state === "kept") || draftComments(session) > 0;
   return settled && !raised ? "approve" : "comment";
@@ -324,9 +343,13 @@ export function reviewVerdict(inspection, session) {
 }
 
 /** Counts for the footer and the confirm. `comments` is what will be posted as new review comments. */
-export function inspectionCounts(inspection, session) {
+export function inspectionCounts(inspection, session, { refused = [] } = {}) {
   const decisions = inspection.findings.map((f) => findingDecision(session, f).state);
-  const threads = inspection.published.map((c) => threadDecision(session, c));
+  // A thread GitHub won't let this person resolve (or with no thread id) is not counted as one Publish resolves.
+  const threads = inspection.published.map((c) => {
+    const d = threadDecision(session, c);
+    return refused.includes(c.id) && d.resolve ? { ...d, resolve: false } : d;
+  });
   const kept = decisions.filter((s) => s === "kept").length;
   return {
     mine: draftComments(session),
@@ -336,7 +359,7 @@ export function inspectionCounts(inspection, session) {
     comments: draftComments(session) + kept,
     followUps: threads.filter((t) => t.action === "follow-up").length,
     resolves: threads.filter((t) => t.resolve).length,
-    openThreads: threads.filter((t) => !t.settled && t.action !== "follow-up").length,
+    openThreads: threads.filter((t) => !t.settled && !t.done && t.action !== "follow-up").length,
   };
 }
 
@@ -344,8 +367,8 @@ export function inspectionCounts(inspection, session) {
  * The footer: its summary line and the publish button's state, e.g. "3 mine · 2 AI kept · 4 dismissed" with
  * "Publish review · 5 comments", or in round 2 "1 follow-up · 3 threads to resolve · 1 open" with "Publish round 2 · Comment".
  */
-export function publishState(inspection, session) {
-  const counts = inspectionCounts(inspection, session);
+export function publishState(inspection, session, { refused = [] } = {}) {
+  const counts = inspectionCounts(inspection, session, { refused });
   const verdict = reviewVerdict(inspection, session);
   const round2 = inspection.published.length > 0;
   const parts = [];
@@ -360,9 +383,11 @@ export function publishState(inspection, session) {
   const summary = parts.join(" · ") || "Nothing drafted yet";
   const something = counts.comments + counts.followUps + counts.resolves > 0 || verdict !== "comment";
   const round = Math.max(session.round, inspection.round ?? 1);
-  if (!something && session.published?.round === session.round) {
+  if (!something && publishedThisRound(session)) {
     return { enabled: false, label: `Round ${session.published.round} published`, verdict, counts, summary };
   }
+  const onlyRetries = publishedThisRound(session) && counts.resolves > 0 && counts.comments + counts.followUps === 0 && verdict === "comment";
+  if (onlyRetries) return { enabled: true, label: `Resolve ${counts.resolves} ${counts.resolves === 1 ? "thread" : "threads"}`, verdict, counts, summary };
   const label = round2 ? `Publish round ${round} · ${REVIEW_VERDICT_LABELS[verdict]}` : `Publish review · ${counts.comments} ${counts.comments === 1 ? "comment" : "comments"}`;
   return { enabled: something, label, verdict, counts, summary };
 }
@@ -378,18 +403,30 @@ export function pruneInspectionDraft(session, inspection) {
 }
 
 /**
- * The session once a review went out: the draft is cleared and the publish recorded. Published findings show as
- * published for the rest of the round, so they are not posted twice.
+ * The session once a review went out: the draft is cleared and the publish recorded. Published findings, sent follow-ups
+ * and resolved threads show as done for the rest of the round, so nothing is posted twice; a second publish in the same
+ * round adds to them. Threads whose resolve failed keep the person's decision, so Publish can try them again.
  */
-export function recordPublish(session, { hash, verdict, findings = [], comments = 0, replies = 0, resolved = 0, url = null, at = Date.now() }) {
-  const published = { round: session.round, hash, at, verdict, findings, comments, replies, resolved, url };
+export function recordPublish(session, { hash, verdict, findings = [], comments = 0, replies = 0, resolved = 0, url = null, at = Date.now(), resolvedIds = [], unresolvedIds = [], repliedIds = [] }) {
+  const before = publishedThisRound(session) ? session.published : null;
+  const sent = session.threadsSent?.round === session.round ? session.threadsSent : null;
+  const merge = (a = [], b = []) => [...new Set([...a, ...b])];
+  const published = { round: session.round, hash, at, verdict, findings: merge(before?.findings, findings), comments, replies, resolved, url: url ?? before?.url ?? null };
+  const threadsSent = resolvedIds.length || repliedIds.length || sent
+    ? { round: session.round, resolved: merge(sent?.resolved, resolvedIds), replied: merge(sent?.replied, repliedIds) }
+    : session.threadsSent ?? null;
+  // Follow-ups went out with the review and resolved threads are done; any other decision (accepted or let go but not
+  // resolved, a resolve the person unticked, a resolve that failed) stays, so nothing turns open again or is offered twice.
+  const retry = Object.fromEntries(Object.entries(session.threads).filter(([id, d]) =>
+    unresolvedIds.includes(id) || (d.action !== "follow-up" && !resolvedIds.includes(id))));
   return {
     ...session,
     findings: {},
     comments: [],
-    threads: {},
+    threads: retry,
     verdict: null,
     published,
+    threadsSent,
     history: [...session.history, published].slice(-50),
   };
 }

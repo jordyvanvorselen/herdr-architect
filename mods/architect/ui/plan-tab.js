@@ -337,7 +337,7 @@ export class PlanTab {
   async receive(msg, cx) {
     if (!msg || !this.session) return;
     if (msg.type === "confirm-send") this.send(cx, { confirmed: msg.confirmed });
-    else if (msg.type === "pick-instead") this.pickAgent(this.primary().kind, cx);
+    else if (msg.type === "pick-instead") this.pickAgent(this.primary().kind);
     else if (msg.type === "comment") this.update(cx, upsertComment(this.session, msg));
     else if (msg.type === "delete") this.update(cx, removeComment(this.session, msg.id));
     else if (msg.type === "pick") {
@@ -351,7 +351,7 @@ export class PlanTab {
   }
 
   /** Opens the comment popup for a target, at the pointer. `comment` edits an existing one. */
-  openComment(target, cx, comment = null) {
+  openComment(target, _cx, comment = null) {
     const id = comment?.id ?? "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
     openOverlay({
       mod: "architect",
@@ -397,11 +397,11 @@ export class PlanTab {
       return;
     }
     const address = origin.address;
-    if (!address) { this.pickAgent(action.kind, cx); return; }
+    if (!address) { this.pickAgent(action.kind); return; }
     cx.spawn(async (cx) => { await this.deliver(action.kind, address, cx); cx.notify(); });
   }
 
-  pickAgent(purpose, cx) {
+  pickAgent(purpose) {
     const space = spaces().find((s) => s.active)?.id ?? null;
     const shown = agents().filter((a) => a.space === space).length || agents().length;
     const height = Math.min(460, 196 + Math.max(1, shown) * 58);
@@ -473,7 +473,7 @@ export class PlanTab {
     return (this.issues ?? []).filter((i) => i.severity === "error").length;
   }
 
-  touchedIds(view) {
+  touchedIds() {
     const step = this.plan?.steps.find((s) => s.id === this.selectedStep);
     return step ? new Set(step.touches.map(canonicalObjectId)) : new Set();
   }
@@ -577,7 +577,7 @@ export class PlanTab {
       if (a.openComment) this.openComment(a.openComment, cx);
       if (a.issues !== undefined) this.showIssues = a.issues;
       if (a.send) await this.deliver(a.send, a.address ?? this.originState().address, cx);
-      if (a.pickAgent) this.pickAgent("send", cx);
+      if (a.pickAgent) this.pickAgent("send");
     }
     await this.saveSession();
     cx.notify();

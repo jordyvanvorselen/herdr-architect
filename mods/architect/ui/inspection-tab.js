@@ -1,18 +1,21 @@
 // The Inspection tab: a pull request as diagrams, the agent's findings to keep or dismiss, the person's own comments,
 // and one button that publishes them as a GitHub review. Built on the Plan tab: the same loading, rendering, zoom
 // and watching; what differs is the document, the session, the right column, the footer and publishing.
-import { props, theme, exec, notify, openOverlay, spaces, panes, appHome } from "herdr";
+import { props, theme, exec, notify, openOverlay, closeOverlay, spaces, panes, appHome } from "herdr";
 import { PlanTab } from "./plan-tab.js";
-import { parseInspection, documentType, storedDiffPath, prFromPath, verdictTags } from "../core/inspection.js";
+import { parseInspection, documentType, storedDiffPath, prFromPath, verdictTags, VERDICTS } from "../core/inspection.js";
+import { planKey } from "../core/plan.js";
 import { parseDiff } from "../core/diffmap.js";
 import { lintInspection } from "../core/inspection-lint.js";
 import { diffInspections, viewBanner } from "../core/diff.js";
 import { canonicalObjectId } from "../core/hits.js";
 import { shortHash } from "../core/render.js";
 import {
-  parseInspectionSession, bumpRound, baseRound, pruneInspectionDraft, findingDecision, keepFinding, dismissFinding, editFinding,
-  upsertComment, removeComment, toggleSeen, publishState, recordPublish, defaultVerdict, setResolve, REVIEW_VERDICTS,
+  parseInspectionSession, parseSession, bumpRound, baseRound, pruneInspectionDraft, findingDecision, keepFinding, dismissFinding, editFinding,
+  upsertComment, removeComment, toggleSeen, publishState, recordPublish, defaultVerdict, setResolve, threadDecision, followUp, acceptThread, letGo,
+  clearThread, adoptRound, REVIEW_VERDICTS,
 } from "../core/session.js";
+import { driftColumn, publishedColumn, publishedObject, planApproval } from "../core/claims.js";
 import { objectBadges, findingsColumn, stepFinding, viewIndexForObject, landing } from "../core/inspection-view.js";
 import { preparePublish, startPublish } from "../core/publish.js";
 import { failure } from "../core/github.js";
@@ -22,15 +25,20 @@ import { compileView } from "./pipeline.js";
 import { stash, post } from "./bus.js";
 import { runProgram, publishFiles, confirmWith, PublishGate } from "./publisher.js";
 import { renderInspectionTab } from "./inspection-layout.js";
-import { fakeGh } from "./fake-gh.js";
-
-const VERDICT_TONES = ["ansi2", "ansi3", "ansi1", "ansi5"]; // matches, differs, absent, outside the claim
+import { fakeGh, fakeGhWanted } from "./fake-gh.js";
+import { VERDICT_TONES } from "./cards.js";
 
 export class InspectionTab extends PlanTab {
   init(view, cx, path = null) {
     this.selectedFinding = null;
     this.selectedObject = null;
+    this.focusKey = null; // a selected card that is not a finding: "obj:<id>" (a verdict without a finding) or "thread:<C id>"
     this.showNotReal = false;
+    this.showAsPlanned = false;
+    this.showFixed = false;
+    this.knownThreads = null; // the review threads the last Publish press read from GitHub, for "can't resolve" reasons
+    this.record = null; // the parsed .published.md
+    this.planApproval = null;
     this.verdictMenu = false;
     this.phase = null; // "preparing" | "confirming" | "publishing"
     this.progress = null;
@@ -39,7 +47,7 @@ export class InspectionTab extends PlanTab {
     this.facts = null;
     this.diffMap = null;
     this.noViewsText = "The inspection has no views yet. Each view is a \"### Kind: claim\" heading under \"## Views\" with one d2 block.";
-    this.legendHint = "Click a box to comment  ·  n p step through findings  ·  ⌘ scroll to zoom";
+    this.legendHint = "Click a box to comment  ·  n p step through the column  ·  ⌘ scroll to zoom";
     super.init(view, cx, path);
   }
 
@@ -52,7 +60,7 @@ export class InspectionTab extends PlanTab {
     this.diffPath = storedDiffPath(path);
     this.files = publishFiles(path);
     // Test hook: a fake gh writes its record under the app folder, never into the worktree.
-    if (this.debug && props()?.simulate === "fake-gh") this.files = publishFiles(this.dataDir + "/fake/" + path.split("/").pop());
+    if (this.fakeGh()) this.files = publishFiles(this.dataDir + "/fake/" + path.split("/").pop());
     this.ghDir = this.dataDir + "/gh";
     this.pr = prFromPath(path);
   }
@@ -60,12 +68,12 @@ export class InspectionTab extends PlanTab {
   restoreUi() {
     try {
       const ui = JSON.parse(localStorage.getItem("ui:" + this.key) ?? "null");
-      if (ui) { this.viewIndex = ui.view ?? 0; this.selectedFinding = ui.finding ?? null; this.showNotReal = !!ui.notReal; }
+      if (ui) { this.viewIndex = ui.view ?? 0; this.selectedFinding = ui.finding ?? null; this.focusKey = ui.focus ?? null; this.showNotReal = !!ui.notReal; }
     } catch { /* first open */ }
   }
 
   saveUi() {
-    try { localStorage.setItem("ui:" + this.key, JSON.stringify({ view: this.viewIndex, finding: this.selectedFinding, notReal: this.showNotReal })); } catch { /* not fatal */ }
+    try { localStorage.setItem("ui:" + this.key, JSON.stringify({ view: this.viewIndex, finding: this.selectedFinding, focus: this.focusKey, notReal: this.showNotReal })); } catch { /* not fatal */ }
   }
 
   readSession(text) {
@@ -76,7 +84,7 @@ export class InspectionTab extends PlanTab {
 
   async load(cx, force = false) {
     const gen = ++this.gen;
-    const [text, diffText] = await Promise.all([readText(this.planPath), readText(this.diffPath)]);
+    const [text, diffText, recordText] = await Promise.all([readText(this.planPath), readText(this.diffPath), readText(this.files.published)]);
     if (gen !== this.gen) return;
     if (text == null) {
       this.status = "missing";
@@ -95,11 +103,16 @@ export class InspectionTab extends PlanTab {
     this.plan = parseInspection(text);
     this.pr = this.plan.pr ?? prFromPath(this.planPath);
     this.diffMap = diffText ? parseDiff(diffText) : null;
+    this.record = recordText ? parsePublishedRecord(recordText) : null;
     this.status = "ready";
     this.viewIndex = Math.max(0, Math.min(this.viewIndex, this.plan.views.length - 1));
     if (this.selectedFinding && !this.plan.findings.some((f) => f.id === this.selectedFinding)) this.selectedFinding = null;
-    const next = pruneInspectionDraft(bumpRound(this.session, shortHash(text)), this.plan);
+    const roundBefore = this.session.round;
+    const next = pruneInspectionDraft(adoptRound(bumpRound(this.session, shortHash(text)), this.plan.round), this.plan);
     if (next !== this.session) { this.session = next; await this.saveSession(); }
+    if (this.session.round !== roundBefore) this.enterRound(this.session.round);
+    if (this.plan.views.some((v) => v.verdictKind === "plan")) await this.readPlanApproval(gen);
+    if (gen !== this.gen) return;
     cx.notify();
     if (!sameDoc || force) await this.compileAll(gen, themeText, cx);
     if (gen !== this.gen) return;
@@ -108,6 +121,37 @@ export class InspectionTab extends PlanTab {
     if (gen !== this.gen) return;
     cx.notify();
     await this.rasteriseAll(gen, cx);
+  }
+
+  /**
+   * The agent rewrote the inspection after a publish: a new round. Nothing of the old round's selection stays, and the tab
+   * lands on Review vs actual, where the round starts.
+   */
+  enterRound(round) {
+    if (this.phase === "confirming") { this.phase = null; this.confirmToken = null; stash(this.key, null); }
+    this.closeOverlays();
+    this.selectedFinding = null;
+    this.selectedObject = null;
+    this.focusKey = null;
+    this.showNotReal = false;
+    this.showFixed = false;
+    this.knownThreads = null;
+    this.prepared = null;
+    this.verdictMenu = false;
+    const review = this.plan.views.findIndex((v) => v.verdictKind === "review");
+    this.viewIndex = review >= 0 ? review : 0;
+    this.notice = { kind: "info", title: `Round ${round} is here`, message: review >= 0
+      ? "The agent checked what the author did with your review. Settle each published comment, then publish round " + round + "."
+      : "The agent rewrote the inspection after your review." };
+    this.saveUi();
+  }
+
+  /** The approval of the plan a Plan vs actual view judges, from the Plan tab's own state of .architect/plan.md, when there is one. */
+  async readPlanApproval(gen) {
+    const planPath = this.planPath.replace(/[^/]+$/, "plan.md");
+    const [planText, stateText] = await Promise.all([readText(planPath), readText(DATA_ROOT() + "/" + planKey(planPath) + "/state.json")]);
+    if (gen !== this.gen) return;
+    this.planApproval = planText && stateText ? planApproval(parseSession(stateText)) : null;
   }
 
   lint() {
@@ -142,6 +186,11 @@ export class InspectionTab extends PlanTab {
     this.diff = diffInspections(before, this.plan, { beforeHits, afterHits });
   }
 
+  /** A view that is new this round says so in its banner; tagging each of its objects "new" as well would only be noise. */
+  wholeViewIsNew(viewDiff) {
+    return viewDiff?.status === "new";
+  }
+
   viewBannerText(viewDiff) {
     return viewBanner(viewDiff, this.baseVersion, { unit: "round" });
   }
@@ -161,9 +210,72 @@ export class InspectionTab extends PlanTab {
     return this.plan?.findings.find((f) => f.id === this.selectedFinding)?.object ?? null;
   }
 
+  /** The object of the selected card that is not a finding: a verdict without a finding, or a published comment. */
+  focusObject() {
+    const k = this.focusKey;
+    if (!k || !this.plan) return null;
+    if (k.startsWith("obj:")) return k.slice(4);
+    const c = this.plan.published.find((x) => "thread:" + x.id === k);
+    return c ? publishedObject(c, this.reviewView()) : null;
+  }
+
   touchedIds() {
-    const id = this.selectedFindingObject() ?? this.selectedObject;
+    const id = this.selectedFindingObject() ?? this.focusObject() ?? this.selectedObject;
     return id ? new Set([canonicalObjectId(id)]) : new Set();
+  }
+
+  reviewView() {
+    return this.plan?.views.find((v) => v.verdictKind === "review") ?? null;
+  }
+
+  /** Published comments whose thread can't be resolved from here (known after a Publish press, or no thread id). */
+  refusedThreads() {
+    if (!this.plan?.published.length) return [];
+    return publishedColumn(this.plan, this.session, { threads: this.knownThreads, record: this.record }).items.filter((x) => x.refusal).map((x) => x.published.id);
+  }
+
+  publishState() {
+    return publishState(this.plan, this.session, { refused: this.refusedThreads() });
+  }
+
+  /** Which right column the current view gets: "drift" (Plan vs actual), "published" (Review vs actual in round 2) or "findings". */
+  columnKind() {
+    const v = this.plan?.views[this.viewIndex];
+    if (v?.verdictKind === "plan") return "drift";
+    if (v?.verdictKind === "review" && this.plan.published.length) return "published";
+    return "findings";
+  }
+
+  objectLabels(view) {
+    const out = new Map();
+    for (const r of this.compiled[view?.id]?.hits?.regions ?? []) if (r.label) out.set(canonicalObjectId(r.id), String(r.label).split("\n")[0]);
+    return out;
+  }
+
+  driftColumn(view = this.plan.views[this.viewIndex]) {
+    return driftColumn(this.plan, this.session, view, { object: this.selectedObject, labels: this.objectLabels(view), approval: this.planApproval });
+  }
+
+  publishedColumn() {
+    return publishedColumn(this.plan, this.session, { view: this.reviewView(), object: this.selectedObject, threads: this.knownThreads, record: this.record, showFixed: this.showFixed });
+  }
+
+  /** The keys n and p step through: what the current column shows, top to bottom. */
+  columnOrder() {
+    const kind = this.columnKind();
+    const findings = this.column().order;
+    if (kind === "drift") return [...this.driftColumn().order, ...findings.filter((id) => !this.plan.findings.find((f) => f.id === id)?.drift)];
+    if (kind === "published") return [...this.publishedColumn().order, ...findings];
+    return findings;
+  }
+
+  /** How many cards the column shows for the selected object, for "Showing alarm · 2 findings". */
+  columnCount() {
+    const kind = this.columnKind();
+    if (kind === "drift") { const d = this.driftColumn(); return d.groups.reduce((n, g) => n + g.items.length, 0) + d.asPlanned.length; }
+    if (kind === "published") return this.publishedColumn().groups.reduce((n, g) => n + g.items.length, 0);
+    const c = this.column();
+    return c.review.length + c.notReal.length + c.drift.length;
   }
 
   objectBadgesFor() {
@@ -173,11 +285,22 @@ export class InspectionTab extends PlanTab {
     return out;
   }
 
+  /** Verdict tags on a claim-vs-actual view; in Plan vs actual a missing part is outlined dashed and an unplanned one heavy. */
   verdictTagsFor(view) {
     const t = theme();
     const out = new Map();
-    for (const [id, v] of verdictTags(view)) out.set(id, { text: v.symbol, color: t[VERDICT_TONES[v.slot]] ?? t.muted });
+    for (const [id, v] of verdictTags(view)) {
+      const outline = view.verdictKind === "plan" ? (v.slot === 2 ? "dashed" : v.slot === 3 ? "heavy" : null) : null;
+      out.set(id, { text: v.symbol, color: t[VERDICT_TONES[v.slot]] ?? t.muted, outline });
+    }
     return out;
+  }
+
+  /** The verdicts of a claim-vs-actual view in words, for the legend under the diagram. */
+  verdictLegend(view) {
+    if (!view?.verdictKind) return null;
+    const t = theme();
+    return VERDICTS[view.verdictKind].map((v, slot) => ({ symbol: v.symbol, text: v.text, color: t[VERDICT_TONES[slot]] ?? t.muted }));
   }
 
   column() {
@@ -190,6 +313,7 @@ export class InspectionTab extends PlanTab {
     const f = this.plan?.findings.find((x) => x.id === id);
     if (!f) return;
     this.selectedFinding = id;
+    this.focusKey = null;
     if (f.real?.answer === "no") this.showNotReal = true;
     if (this.selectedObject && f.object && canonicalObjectId(f.object) !== canonicalObjectId(this.selectedObject)) this.selectedObject = null;
     const i = viewIndexForObject(this.plan.views, f.object, { objectsByView: this.objectsByView(), current: this.viewIndex });
@@ -199,10 +323,36 @@ export class InspectionTab extends PlanTab {
     cx.notify();
   }
 
-  /** Scrolls the right column to the selected finding; the column records each card's child index as it draws. */
+  /** Scrolls the right column to the selected card; the column records each card's child index as it draws. */
   revealFinding() {
-    const i = this.sideRows?.get(this.selectedFinding);
+    const i = this.sideRows?.get(this.focusKey ?? this.selectedFinding);
     if (i != null) this.sideScroll.scroll_to_item(i);
+  }
+
+  /**
+   * Selects any card of the right column by its key: a finding id, "obj:<id>" (a verdict without a finding) or
+   * "thread:<C id>" (a published comment). The view that holds its object comes to the front and the object is outlined.
+   */
+  selectItem(key, cx, { reveal = true } = {}) {
+    if (!key || !this.plan) return;
+    if (!key.startsWith("obj:") && !key.startsWith("thread:")) return this.selectFinding(key, cx, { reveal });
+    this.selectedFinding = null;
+    this.focusKey = key;
+    const object = this.focusObject();
+    if (this.selectedObject && object && canonicalObjectId(object) !== canonicalObjectId(this.selectedObject)) this.selectedObject = null;
+    if (key.startsWith("thread:")) {
+      const review = this.plan.views.findIndex((v) => v.verdictKind === "review");
+      if (review >= 0 && this.plan.views[this.viewIndex]?.verdictKind !== "review") this.selectView(review, cx);
+      const c = this.plan.published.find((x) => "thread:" + x.id === key);
+      if (c?.verdict?.verdict === "fixed as stated") this.showFixed = true;
+    } else if (object) {
+      const i = viewIndexForObject(this.plan.views, object, { objectsByView: this.objectsByView(), current: this.viewIndex });
+      if (i != null && i !== this.viewIndex) this.selectView(i, cx);
+      if (this.driftColumn().asPlanned.some((x) => x.key === key)) this.showAsPlanned = true;
+    }
+    if (reveal) this.revealFinding();
+    this.saveUi();
+    cx.notify();
   }
 
   revealStep() {}
@@ -213,6 +363,8 @@ export class InspectionTab extends PlanTab {
       const f = this.plan.findings.find((x) => x.id === this.selectedFinding);
       if (!f?.object || canonicalObjectId(f.object) !== canonicalObjectId(id)) this.selectedFinding = null;
     }
+    const focus = this.focusObject();
+    if (id && focus && canonicalObjectId(focus) !== canonicalObjectId(id)) this.focusKey = null;
     cx.notify();
   }
 
@@ -225,6 +377,7 @@ export class InspectionTab extends PlanTab {
   clearSelection(cx) {
     this.selectedFinding = null;
     this.selectedObject = null;
+    this.focusKey = null;
     this.hover = null;
     this.verdictMenu = false;
     this.showIssues = false;
@@ -246,16 +399,64 @@ export class InspectionTab extends PlanTab {
     this.update(cx, next);
   }
 
-  openFindingEditor(id, cx) {
+  openFindingEditor(id, _cx) {
     const f = this.plan?.findings.find((x) => x.id === id);
     if (!f) return;
     const d = findingDecision(this.session, f);
     if (d.state === "published") return;
     const land = landing(this.plan, this.diffMap, { finding: f });
-    openOverlay({
+    this.overlay({
       mod: "architect", kind: "popup", width: 460, height: land ? 400 : 300,
       props: { kind: "comment", mode: "finding", key: this.key, id: f.id, about: `${f.id}: ${f.title}`, text: d.text, original: f.body, editing: true, landing: land, noDiff: !this.diffMap },
     });
+  }
+
+  // ---------- published comments (round 2) ----------
+
+  publishedById(id) {
+    return this.plan?.published.find((c) => c.id === id) ?? null;
+  }
+
+  /** Follow up: a reply in the same thread, written in the comment popup. */
+  openFollowUp(id, cx) {
+    const c = this.publishedById(id);
+    if (!c || !c.thread || !this.session) return;
+    const d = threadDecision(this.session, c);
+    if (d.done) return;
+    this.focusKey = "thread:" + id;
+    this.overlay({
+      mod: "architect", kind: "popup", width: 460, height: 360,
+      props: { kind: "comment", mode: "follow-up", key: this.key, id, about: `${c.id}: ${c.target}`, text: d.action === "follow-up" ? d.text : "",
+        editing: d.action === "follow-up", asked: c.quote ?? "", reply: c.reply ?? null },
+    });
+    cx.notify();
+  }
+
+  /** Accept (fixed differently) or Let it go: the matter is settled and the thread is resolved on publish. A second press undoes it. */
+  settleThread(id, cx) {
+    const c = this.publishedById(id);
+    if (!c || !this.session) return;
+    const d = threadDecision(this.session, c);
+    if (d.done) return;
+    if (d.action === "accept" || d.action === "let-go") return this.update(cx, clearThread(this.session, id));
+    this.update(cx, c.verdict?.verdict === "fixed differently" ? acceptThread(this.session, id) : letGo(this.session, id));
+  }
+
+  /** Ticks or unticks resolving a settled thread (fixed as stated is pre-ticked). */
+  toggleResolve(id, cx) {
+    const c = this.publishedById(id);
+    if (!c || !this.session) return;
+    const d = threadDecision(this.session, c);
+    if (d.done || d.action === "follow-up") return;
+    if (!d.settled && c.verdict?.verdict !== "fixed as stated") return;
+    this.update(cx, setResolve(this.session, id, !d.resolve));
+  }
+
+  /** "Comment" on a drift item without a finding: the person's own comment on that object. */
+  commentOnObject(objectId, cx) {
+    const view = this.plan?.views[this.viewIndex];
+    if (!view) return;
+    this.openComment({ view: view.id, object: objectId, label: this.objectLabels(view).get(canonicalObjectId(objectId)) ?? undefined }, cx);
   }
 
   // ---------- the person's comments ----------
@@ -270,10 +471,10 @@ export class InspectionTab extends PlanTab {
     return `PR #${this.pr ?? "?"} as a whole`;
   }
 
-  openComment(target, cx, comment = null) {
+  openComment(target, _cx, comment = null) {
     const id = comment?.id ?? "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
     const land = landing(this.plan, this.diffMap, { objectId: target.object ?? null, viewId: target.view ?? null, chosen: comment?.placement ?? null });
-    openOverlay({
+    this.overlay({
       mod: "architect", kind: "popup", width: 460, height: land ? 410 : 290,
       props: {
         kind: "comment", mode: "inspection", key: this.key, id, target, about: this.describe(target), text: comment?.text ?? "",
@@ -291,6 +492,7 @@ export class InspectionTab extends PlanTab {
     if (msg.type === "comment") this.update(cx, upsertComment(this.session, { id: msg.id, target: msg.target, text: msg.text, placement: msg.placement ?? null }));
     else if (msg.type === "delete") this.update(cx, removeComment(this.session, msg.id));
     else if (msg.type === "finding-edit") this.update(cx, editFinding(this.session, msg.id, msg.text));
+    else if (msg.type === "follow-up") this.update(cx, followUp(this.session, msg.id, msg.text));
     else if (msg.type === "verdict") this.chooseVerdict(msg.verdict, cx);
     else if (msg.type === "publish") await this.publish(msg, cx);
     else if (msg.type === "confirm-cancel" && this.phase === "confirming") { this.phase = null; this.confirmToken = null; stash(this.key, null); }
@@ -304,10 +506,15 @@ export class InspectionTab extends PlanTab {
 
   // ---------- publishing ----------
 
+  /** True only in a tab opened by the test route (props debug + simulate "fake-gh"); never from the palette or the CLI. */
+  fakeGh() {
+    return fakeGhWanted(props(), this.debug);
+  }
+
   io() {
     const home = appHome() + "/";
-    const sim = this.debug ? props()?.simulate : null;
-    const fake = sim === "fake-gh" ? fakeGh({ pr: this.pr, commit: this.plan?.commit, own: !!props()?.own, fail: props()?.fail ?? null }) : null;
+    const p = props() ?? {};
+    const fake = this.fakeGh() ? fakeGh({ pr: this.pr, commit: this.plan?.commit, own: !!p.own, fail: p.fail ?? null, published: this.plan?.published ?? [], others: p.others ?? [] }) : null;
     const readInput = async (args) => JSON.parse((await readText(args[args.indexOf("--input") + 1])) ?? "null");
     return {
       exec: fake ? (cmd, args) => fake(cmd, args, { readInput }) : (cmd, args, { timeout } = {}) => exec(cmd, args, { cwd: this.cwd, timeout }),
@@ -337,7 +544,7 @@ export class InspectionTab extends PlanTab {
   /** The footer's button: reads what GitHub knows, then opens the confirm. Nothing is posted here. */
   pressPublish(cx) {
     if (this.phase || !this.plan || !this.session) return;
-    if (!publishState(this.plan, this.session).enabled) return;
+    if (!this.publishState().enabled) return;
     this.phase = "preparing";
     this.progress = "Reading the pull request…";
     this.notice = null;
@@ -353,6 +560,7 @@ export class InspectionTab extends PlanTab {
           this.io(), { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
         if (run.result.status !== "ready") { this.phase = null; this.fail(run.result.failure, cx); return; }
         this.facts = run.result.facts;
+        this.knownThreads = run.result.threads ?? null;
         this.prepared = { facts: run.result.facts, threads: run.result.threads, markerReview: run.result.markerReview, marker };
         this.confirmToken = "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
         stash(this.key, { token: this.confirmToken, base: () => this.confirmBase() });
@@ -360,7 +568,7 @@ export class InspectionTab extends PlanTab {
         const rows = model.comments.length + model.replies.length + model.resolves.length;
         const height = Math.max(340, Math.min(660, 300 + rows * 62 + (model.warnings.length + model.blockers.length) * 46));
         this.phase = "confirming";
-        openOverlay({ mod: "architect", kind: "dialog", width: 600, height, props: { kind: "confirm-publish", key: this.key, token: this.confirmToken } });
+        this.overlay({ mod: "architect", kind: "dialog", width: 600, height, props: { kind: "confirm-publish", key: this.key, token: this.confirmToken } });
       } catch (e) {
         this.phase = null;
         this.fail(failure("github", { pr: this.pr, detail: String(e?.message ?? e) }), cx);
@@ -398,10 +606,12 @@ export class InspectionTab extends PlanTab {
       const r = run.result;
       if (r.status === "failed") { this.fail(r.failure, cx); return; }
       const round = this.session.round;
-      this.session = recordPublish(this.session, { ...r.session, hash: shortHash(text) });
+      this.session = recordPublish(this.session, { ...r.session, ...(r.threads ?? {}), hash: shortHash(text) });
       await this.saveSession();
       await writeText(`${this.dataDir}/snapshots/round${round}.md`, text);
+      this.record = parsePublishedRecord(await readText(this.files.published)) ?? this.record;
       this.selectedFinding = null;
+      this.focusKey = null;
       this.notice = { kind: r.toast?.kind === "warning" ? "warning" : "success", title: r.toast?.title ?? "Review published", message: r.toast?.message ?? "", url: r.url ?? null };
       notify({ title: this.notice.title, body: this.notice.message, level: r.toast?.kind === "warning" ? "warning" : "success", timeout: 5000 });
     } catch (e) {
@@ -464,6 +674,14 @@ export class InspectionTab extends PlanTab {
     for (const a of [].concat(actions)) {
       if (a.view != null) this.selectView(a.view, cx);
       if (a.finding !== undefined) { if (a.finding) this.selectFinding(a.finding, cx); else this.selectedFinding = null; }
+      if (a.item) this.selectItem(a.item, cx);
+      if (a.followUp) this.session = followUp(this.session, a.followUp.id, a.followUp.text);
+      for (const id of a.settle ?? []) this.session = threadDecision(this.session, this.publishedById(id)).settled ? clearThread(this.session, id) : (this.publishedById(id)?.verdict?.verdict === "fixed differently" ? acceptThread(this.session, id) : letGo(this.session, id));
+      for (const id of a.untick ?? []) this.session = setResolve(this.session, id, false);
+      if (a.showFixed !== undefined) this.showFixed = a.showFixed;
+      if (a.showAsPlanned !== undefined) this.showAsPlanned = a.showAsPlanned;
+      if (a.openFollowUp) this.openFollowUp(a.openFollowUp, cx);
+      if (a.reload) await this.load(cx, true);
       if (a.object !== undefined) this.selectObject(a.object, cx);
       for (const id of a.keep ?? []) this.session = keepFinding(this.session, id);
       for (const id of a.dismiss ?? []) this.session = dismissFinding(this.session, id);
@@ -478,7 +696,10 @@ export class InspectionTab extends PlanTab {
       if (a.openComment) this.openComment(a.openComment, cx);
       if (a.openFinding) this.openFindingEditor(a.openFinding, cx);
       if (a.publish) this.pressPublish(cx);
-      if (a.confirm) post(this.key, { type: "publish", token: this.confirmToken, verdict: a.confirm.verdict ?? null, summary: a.confirm.summary ?? "", resolves: {} });
+      if (a.confirm) {
+        post(this.key, { type: "publish", token: this.confirmToken, verdict: a.confirm.verdict ?? null, summary: a.confirm.summary ?? "", resolves: {} });
+        if (this.confirmOverlay != null) { try { closeOverlay(this.confirmOverlay); } catch { /* closed */ } this.overlays?.delete(this.confirmOverlay); this.confirmOverlay = null; }
+      }
     }
     await this.saveSession();
     cx.notify();
@@ -489,14 +710,20 @@ export class InspectionTab extends PlanTab {
   key(e, cx) {
     const k = e.keystroke;
     const id = this.selectedFinding;
-    const col = this.plan && this.session ? this.column() : null;
-    const advance = () => { const next = stepFinding(col.order, id, 1); if (next && next !== id) this.selectFinding(next, cx); };
-    if (col && (k === "n" || k === "p")) { const next = stepFinding(col.order, id, k === "n" ? 1 : -1); if (next) this.selectFinding(next, cx); }
-    else if (col && id && k === "y") { this.decide(id, "keep", cx); advance(); }
-    else if (col && id && k === "x") { this.decide(id, "dismiss", cx); advance(); }
+    const ready = !!(this.plan && this.session);
+    const order = ready ? this.columnOrder() : [];
+    const current = this.focusKey ?? id;
+    const thread = this.focusKey?.startsWith("thread:") ? this.focusKey.slice(7) : null;
+    const advance = () => { const next = stepFinding(order, current, 1); if (next && next !== current) this.selectItem(next, cx); };
+    if (ready && (k === "n" || k === "p")) { const next = stepFinding(order, current, k === "n" ? 1 : -1); if (next) this.selectItem(next, cx); }
+    else if (ready && id && k === "y") { this.decide(id, "keep", cx); advance(); }
+    else if (ready && id && k === "x") { this.decide(id, "dismiss", cx); advance(); }
     else if (id && (k === "e" || k === "enter")) this.openFindingEditor(id, cx);
+    else if (thread && (k === "f" || k === "enter")) this.openFollowUp(thread, cx);
+    else if (thread && k === "a") { this.settleThread(thread, cx); advance(); }
+    else if (thread && k === "r") this.toggleResolve(thread, cx);
     else if (k === "c" && this.plan?.views[this.viewIndex]) {
-      const obj = this.selectedFindingObject() ?? this.selectedObject;
+      const obj = this.selectedFindingObject() ?? this.focusObject() ?? this.selectedObject;
       this.openComment(obj ? { view: this.plan.views[this.viewIndex].id, object: obj } : { view: this.plan.views[this.viewIndex].id }, cx);
     }
     else if (k === "escape") this.clearSelection(cx);
@@ -504,9 +731,24 @@ export class InspectionTab extends PlanTab {
     cx.stop_propagation();
   }
 
+  /** Opens a popup or dialog that belongs to this tab, so closing the tab (or a new round) can close it too. */
+  overlay(spec) {
+    const id = openOverlay(spec);
+    if (id != null) (this.overlays ??= new Set()).add(id);
+    if (spec.props?.kind === "confirm-publish") this.confirmOverlay = id;
+    return id;
+  }
+
+  closeOverlays() {
+    for (const id of this.overlays ?? []) { try { closeOverlay(id); } catch { /* already closed */ } }
+    this.overlays?.clear();
+    this.confirmOverlay = null;
+  }
+
   close() {
     super.close();
     if (this.phase === "confirming") stash(this.key, null);
+    this.closeOverlays();
   }
 
   draw(t, cx) {

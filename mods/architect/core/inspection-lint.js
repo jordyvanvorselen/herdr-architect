@@ -127,6 +127,12 @@ function lintViewAnnotations(v, facts, diff) {
       if (unknown(vd.objectId)) out.push(issue("error", "verdict", v.id, vd.line, `${name} gives a verdict to "${vd.objectId}", which is not an object of this view. Use the d2 id of one of its shapes${example ? `, such as ${example}` : ""}.`));
     }
   }
+  const planKind = v.verdictKind === "plan";
+  if (!planKind && v.plan) out.push(issue("warn", "plan-line", v.id, v.plan.line, `${name} names a plan, but only a "Plan vs actual" view is judged against one. Drop the "- plan:" line or make the view a Plan vs actual.`));
+  for (const d of v.decisions ?? []) {
+    if (!planKind) out.push(issue("warn", "decision", v.id, d.line, `${name} checks decision ${d.id}, but decisions are checked in a "Plan vs actual" view. Move the line there.`));
+    else if (d.honoured === null) out.push(issue("error", "decision", v.id, d.line, `${name} says decision ${d.id} is "${d.raw}". Write "honoured" or "not honoured", then a comma and a few words if needed.`));
+  }
   for (const group of [...v.files.map((f) => ({ ...f, key: "files" })), ...v.aside.map((f) => ({ ...f, key: "aside" }))]) {
     if (unknown(group.objectId)) out.push(issue("error", "files-object", v.id, group.line, `${name} lists ${group.key} for "${group.objectId}", which is not an object of this view. Use the d2 id of the box that stands for them.`));
     if (!group.patterns.length) out.push(issue("error", "files-object", v.id, group.line, `${name} lists no paths for ${group.objectId}. Write "- ${group.key} ${group.objectId}: <path or glob>, …".`));

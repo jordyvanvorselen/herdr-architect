@@ -331,3 +331,71 @@ the csv-export fixture looks as before. The palette's empty screen. Tabs were cl
 - Badges are drawn as soon as d2 compiled; on a big view they can show for a moment before the picture appears.
 - Not exercised with real input: clicks, keys, typing in the popup and confirm, the outside click that closes the verdict menu.
 - The confirm's height is estimated from its row count; a very long list scrolls inside it.
+
+## Inspections, steps 6 and 7: Plan vs actual, Review vs actual and round 2
+
+What exists: the right column adapts to the view (`InspectionTab.columnKind`): a Plan vs actual view shows **Drift**
+(`ui/drift.js`), a Review vs actual view in round 2 shows **Published in round N** with the findings on new code under it
+(`ui/published.js`), every other view the findings (`ui/findings.js`, now the dispatcher). Shared pieces in `ui/cards.js`
+(toggles, tick boxes, verdict pills and tally, group headers, the calm "Round N published" card, "elsewhere" rows, key hints).
+New pure core `core/claims.js` (`driftColumn`, `planReference`, `planApproval`, `verdictTally`, `publishedColumn`,
+`publishedObject`, `publishedAuthor`, `commitsSince`, `shortDate`). Tests: `test/claims.test.mjs`, `test/round2.test.mjs`,
+`test/fake-gh.test.mjs`; 476 pass. The Plan tab is unchanged (its legend gains nothing; `touchedIds`/`pickAgent` lost unused params).
+
+### Decisions taken
+
+- **Two new list lines on a Plan vs actual view** (parser, lint, AGENTS.md and reference/plan-vs-actual.md):
+  `- plan: "<title>" v3, approved 2026-12-12, steps 2 and 3` (the Drift header) and `- decision D1 <question>: honoured|not honoured[, note]`.
+  Without a plan line the header is read from the inspection's header lines that mention the plan (the existing examples say
+  "v3, steps 1 to 3"), and the approval date from the Plan tab's own `state.json` of `.architect/plan.md` when that version was approved.
+  Lint: a decision line that is neither is an error; plan/decision lines on other views warn.
+- **Drift cards**: one per judged object with a non-✓ verdict, carrying the drift finding about that object when there is one.
+  Actions **Comment** (keeps the finding; pressed reads "Will comment") / Edit / **Dismiss**. A verdict without a finding offers
+  "Comment", which opens the person's own comment popup on that object. Drift findings without a verdict line still show.
+- **Verdict tags** stay symbols; in Plan vs actual a **missing** part also gets a dashed outline and an **unplanned** one a 3 px border,
+  both drawn by the tab (no author styling). The legend under the diagram names the four verdicts of the view's kind.
+- **Published comment → object**: `publishedObject` uses `object`, else the view's anchor on the same file (preferring the object, or
+  a part of it, that carries the comment's verdict), else the only object with that verdict. Selecting a card switches to Review vs
+  actual and outlines it.
+- **Actions per verdict**: Follow up on every comment with a thread; **Accept** for fixed differently, **Let it go** for not fixed,
+  disputed and unjudged; fixed as stated has a pre-ticked "Resolve the thread when you publish". Keys: n/p step through the column,
+  f follow up, a accept/let go (then next), r resolve tick; y/x/e keep working for findings. The follow-up is written in the comment
+  popup (mode "follow-up") with what was asked and the reply above the buttons.
+- **"Can't resolve" reasons** (`resolveRefusal` in core/publish.js, shared with the confirm): before GitHub was asked only a missing
+  thread id counts; after a Publish press the threads read are kept (`knownThreads`) and cards say why. The footer does not count
+  refused threads (`publishState(…, {refused})`), so it matches the confirm.
+- **After a publish** (`recordPublish` + `session.threadsSent`): sent follow-ups read "Follow-up sent", resolved threads "Resolved on
+  GitHub" for the rest of the round; other thread decisions (accepted but refused, unticked) stay; resolves that failed stay ticked and
+  the button reads **"Resolve N threads"** (a resolve-only run, no second review). A second publish in one round keeps the earlier
+  published findings marked published (it used to forget them). Once a round is published the default verdict is Comment, so Approve
+  is never offered twice.
+- **Round number**: an inspection opened for the first time with `round 2` in its header is round 2 (`adoptRound`), so the published
+  card and the button name the right round.
+- **Round transition**: when the file changes after a publish (`bumpRound`, which now also clears thread decisions and the verdict),
+  `enterRound` clears every selection, closes the tab's dialogs and popups, lands on Review vs actual and shows the strip
+  "Round 2 is here". A view that is new this round gets its banner but no per-object "new" tags (they only repeated it).
+- **Calm published state**: the column's top card "Round N published" (verdict, what went out, when, View on GitHub, and what's next:
+  ask the agent to run /inspect again; the tab follows on its own). It stays until the next round.
+- **The tab closes its own overlays** (comment popups, the confirm) when it closes or a new round arrives (`InspectionTab.overlay`).
+- **Fake gh can't reach a real user**: `fakeGhWanted(props, debug)` needs `props.debug === true` (the boolean) *and*
+  `simulate: "fake-gh"`; `architect open` (`core/open.js openProps`) and both palette entries never pass `debug`, which
+  `test/fake-gh.test.mjs` checks. In test mode the footer shows "Test mode: fake GitHub" and the record goes to the data folder.
+  The fake answers round 2's thread reads from the inspection's Published entries (`others` marks threads someone else started).
+- **Cleanup**: unused imports/params reported by `tsc --noUnusedLocals --noUnusedParameters` over ui/*.js, core/inspection-view.js,
+  core/diff.js (`score`) and core/claims.js are gone; positional ones are `_`-prefixed. No behaviour change (tests unchanged).
+
+### How it was verified
+
+`npm test` (476 pass), `herdr-app check` via scripts/sync.sh, tabs opened with `herdr-app do tab.new` on scratch copies (debug +
+fake gh), driven by debug.json and captured with `herdr-app shot`, then closed (`tab.close --id`) with the person's tab selected
+again: Plan vs actual (drift column, dashed/heavy outlines, tags, legend, a selected and a kept drift item); round 2 (published
+column, follow-up, let go, accept, the confirm with a disabled "Started by maria" row, the published state); round 1 → publish →
+the agent's rewrite → round 2 on its own; the follow-up popup. Nothing was posted to GitHub.
+
+### Open
+
+- Moves are labelled arrows; how the agent gets the code is left to it; threads the person started on GitHub are listed by the agent
+  under Published (shown as "yours · on GitHub"). Entries copied from a record written without a previous record are marked
+  "on GitHub" too (the record says `source: github` for them).
+- Not exercised with real input: clicks, the f/a/r keys, typing a follow-up. Light theme not looked at.
+- The "can't resolve" reasons appear only after the first Publish press (no network before it, by design).

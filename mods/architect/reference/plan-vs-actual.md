@@ -33,6 +33,12 @@ own view, with a verdict on each part this PR was meant to build.
 5. Check the decisions the person answered during planning and the plan's
    risks. Say in the prose which were honoured; one that was not is a drift
    finding.
+6. Name the plan and the steps this PR covers in one line, and give each
+   answered decision a line; the tab's Drift column shows them as its header
+   and as "honoured" or "not honoured":
+   `- plan: "<plan title>" v3, approved 2026-12-12, steps 2 and 3`
+   `- decision D1 <the question, short>: honoured`
+   `- decision D2 <the question, short>: not honoured, <what the PR does instead>`
 
 | Verdict | Symbol | Means |
 |---|---|---|

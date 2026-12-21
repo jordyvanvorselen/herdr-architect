@@ -4,7 +4,7 @@ import { settings } from "herdr";
 import { hitAt, toDisplay } from "../core/hits.js";
 import { layoutDiagram, framePointToImage, clampPan, placeTag } from "../core/viewport.js";
 import { objectChangeMap } from "../core/diff.js";
-import { div, h_flex, v_flex, alpha, changeColor, iconButton, icon } from "./style.js";
+import { div, h_flex, v_flex, alpha, changeColor, iconButton } from "./style.js";
 
 export const uiZoom = () => Number(settings().zoom) || 1;
 const local = (p) => ({ x: p.x / uiZoom(), y: p.y / uiZoom() });
@@ -68,7 +68,7 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
   const canPan = L.overflow.x || L.overflow.y;
   const pic = tab.pictureFor(view);
   const viewDiff = tab.diff?.views.find((v) => v.id === view.id);
-  const changes = objectChangeMap(viewDiff);
+  const changes = tab.wholeViewIsNew?.(viewDiff) ? new Map() : objectChangeMap(viewDiff);
   const touched = tab.touchedIds(view);
   const byId = new Map(hits.regions.map((r) => [r.id, r]));
   const overlays = [];
@@ -100,6 +100,8 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
     const size = { w: tagWidth(v.text), h: TAG_H };
     const at = placeTag(outer, size, [...labelBoxes.filter((b) => b.id !== id), ...placed], L.frame);
     placed.push({ ...at, ...size });
+    if (v.outline === "dashed") overlays.push(outline(box, v.color, { width: 1.5, fill: 0.05, pad: 5, radius: 9 }).border_dashed());
+    if (v.outline === "heavy") overlays.push(outline(box, v.color, { width: 3, fill: 0.05, pad: 4, radius: 9 }));
     overlays.push(tag(at, v.text, v.color, t));
   }
   for (const id of touched) {
@@ -140,7 +142,7 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
       const id = r?.id ?? null;
       if (id !== tab.hover) { tab.hover = id; cx.notify(); }
     })
-    .on_mouse_down("left", (e, cx) => {
+    .on_mouse_down("left", (e) => {
       tab.dragMoved = false;
       tab.drag = { start: e.position, pan: { ...L.image }, image: L.image, frame: L.frame, moved: false, view, canPan };
     })

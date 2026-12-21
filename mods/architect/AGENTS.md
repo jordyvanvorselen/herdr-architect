@@ -523,6 +523,8 @@ inspections. The diff you stored sits beside it as `inspect-<pr>.diff`.
 <the approved plan's view>
 ```
 - verdict <d2 id>: <verdict>[, <note>]
+- plan: "<plan title>" v<n>[, approved <date>], steps <which this PR covers>
+- decision <D id> <the question, short>: <honoured|not honoured>[, <note>]
 
 ## Findings
 ### F1: <the problem in a few words>

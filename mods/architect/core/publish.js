@@ -141,18 +141,27 @@ export function resolveRows(inspection, session, threads) {
   for (const c of inspection.published) {
     const d = threadDecision(session, c);
     const fixed = c.verdict?.verdict === "fixed as stated";
-    if (d.action === "follow-up" || !(d.settled || fixed || d.action)) continue;
-    const gh = threadById(threads, c.thread);
-    let reason = null;
-    if (!c.thread) reason = "No thread id is recorded for this comment.";
-    else if (!threads) reason = "The threads couldn't be read from GitHub.";
-    else if (!gh) reason = "This thread is no longer on the pull request.";
-    else if (gh.isResolved) reason = gh.resolvedBy ? `Already resolved on GitHub by ${gh.resolvedBy}.` : "Already resolved on GitHub.";
-    else if (!gh.startedByViewer) reason = `Started by ${gh.startedBy ?? "someone else"}: only threads you started are resolved here.`;
-    else if (!gh.viewerCanResolve) reason = RESOLVE_REFUSED;
+    if (d.done || d.action === "follow-up" || !(d.settled || fixed || d.action)) continue;
+    const reason = resolveRefusal(c, threads);
     rows.push({ publishedId: c.id, target: c.target, verdict: c.verdict?.verdict ?? null, thread: c.thread, action: d.action ?? (fixed ? "fixed" : null), ticked: !reason && d.resolve, disabled: !!reason, reason });
   }
   return rows;
+}
+
+/**
+ * Why the person can't resolve a published comment's thread from here, in words, or null when they can. `threads` is what
+ * GitHub said (null when it couldn't be read); the tab passes `{unread: true}` before anything was read, so only what the
+ * inspection itself shows (no thread id) counts then.
+ */
+export function resolveRefusal(c, threads, { unread = false } = {}) {
+  if (!c.thread) return "No thread id is recorded for this comment.";
+  if (!threads) return unread ? null : "The threads couldn't be read from GitHub.";
+  const gh = threadById(threads, c.thread);
+  if (!gh) return "This thread is no longer on the pull request.";
+  if (gh.isResolved) return gh.resolvedBy ? `Already resolved on GitHub by ${gh.resolvedBy}.` : "Already resolved on GitHub.";
+  if (!gh.startedByViewer) return `Started by ${gh.startedBy ?? "someone else"}: only threads you started are resolved here.`;
+  if (!gh.viewerCanResolve) return RESOLVE_REFUSED;
+  return null;
 }
 
 /** The verdicts on offer: [{value, label, enabled, reason}]. On their own PR the author gets Comment only. */
@@ -635,6 +644,8 @@ function publishedResult(run) {
   const reviewed = run.program !== "resolve";
   const findings = c.comments.filter((x) => x.source === "finding").map((x) => x.id);
   const session = { verdict: reviewed ? c.verdict : null, findings, comments: reviewed ? c.comments.length : 0, replies: reviewed ? c.replies.length : 0, resolved: run.resolved.length, url: run.submitted?.url ?? null };
+  // What recordPublish needs so threads are not resolved or replied to twice, and failed resolves can be tried again.
+  const threads = { resolvedIds: run.resolved, unresolvedIds: run.unresolved.map((u) => u.publishedId), repliedIds: reviewed ? c.replies.map((r) => r.publishedId) : [] };
   const notes = [];
   if (run.unresolved.length) notes.push(`${plural(run.unresolved.length, "thread")} couldn't be resolved (${run.unresolved[0].message}); ${run.unresolved.length === 1 ? "it stays" : "they stay"} open in the tab to try again.`);
   if (run.readBackFailed) notes.push("Couldn't read the threads back from GitHub; they're read again next time.");
@@ -650,7 +661,7 @@ function publishedResult(run) {
   return {
     status: run.program === "recover" ? "recorded" : run.program === "resolve" ? "resolved" : "published",
     reviewId: run.reviewId, url: run.submitted?.url ?? run.url, session,
-    resolved: run.resolved, unresolved: run.unresolved,
+    resolved: run.resolved, unresolved: run.unresolved, threads,
     record: { path: run.files.published, text: run.recordText ?? null },
     toast: { kind: notes.length ? "warning" : "success", title, message: [body, ...notes].join(" "), url: run.submitted?.url ?? run.url },
   };
