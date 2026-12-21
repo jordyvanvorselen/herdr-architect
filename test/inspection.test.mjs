@@ -163,6 +163,13 @@ describe("documentType", () => {
     assert.equal(documentType("# Plan\n\n## Views\n\n## Findings\n\n## Steps\n1. x\n"), "plan");
   });
 
+  test("S7: a plan titled after its PR (\"PR #45 …\") stays a plan, because its Steps or Decisions make it one", () => {
+    assert.equal(documentType(planText({ title: "# PR #45: Export events as CSV" })), "plan", "with Steps and Decisions");
+    assert.equal(documentType(planText({ title: "# PR #45: Export events as CSV", steps: null })), "plan", "with Decisions only");
+    assert.equal(documentType(planText({ title: "# PR #45: Export events as CSV", decisions: null })), "plan", "with Steps only");
+    assert.equal(documentType("# PR #45: Export events as CSV\n\n## Views\n"), "inspection", "without a plan's sections the title still decides");
+  });
+
   test("plans parse exactly as before: anchor-like lines in a plan view stay prose", () => {
     const plan = parsePlan(planText({ views: "## Views\n\n### What changes: Exports run as jobs beside the pipeline\n```d2\napi: API\n```\n- anchor api: file x.kt\n" }));
     assert.equal(plan.views[0].prose, "- anchor api: file x.kt");

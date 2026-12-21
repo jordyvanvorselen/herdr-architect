@@ -155,9 +155,9 @@ An inspection serves two passes in one place. Yours is about structure: what goe
 2. **Look at the views.** A module map comes first. The agent adds what the PR needs, such as *Events*, *How it flows*, or *Plan vs actual* when the PR was built from an approved plan. Boxes with findings carry a count.
 3. **Triage the findings** in the right column. Each one says whether the agent thinks it is real, what happens if it stays, and roughly how many lines the fix takes. **Keep** it, **Edit** its text, or **Dismiss** it. Nothing is published unless you keep it. Findings the agent thinks are not real start dismissed, in one group you can open.
 4. **Comment on what's wrong.** Click a module, a class or a view and type. The popup says where the comment lands on GitHub and shows a few lines of that place. You can pick another file of the module. Your comments are posted exactly as you wrote them.
-5. **Publish.** The button counts the comments. Its menu holds the verdict: Comment, Approve or Request changes. A confirm lists every comment with its text and where it lands, then architect posts them as one GitHub review with your own `gh` login. If any comment fails, nothing is left on the PR.
+5. **Publish.** The button counts the comments. Its menu holds the verdict: Comment, Approve or Request changes. A confirm lists every comment with its full text and where it lands; press `⌘↵` or Publish and architect posts exactly that as one GitHub review with your own `gh` login. If anything changed while the confirm was open, nothing is posted and the confirm opens again with the new state. If any comment fails, nothing is left on the PR.
 
-Every comment lands in the diff, so each one gets a thread the author can answer and you can resolve. A comment that can't go on its line goes on its file instead. It is never dropped.
+Every comment lands in the diff, so each one gets a thread the author can answer and you can resolve. A comment that can't go on its line goes on its file instead, and the popup and the confirm say so ("Lands on the file: …"). It is never dropped, and your own text is never changed.
 
 ### Round 2
 

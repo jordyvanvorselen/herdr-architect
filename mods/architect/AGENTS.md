@@ -117,7 +117,9 @@ view. Render to a folder outside `.architect/`: the tab watches that folder.
 ## The model: plan, views, decisions, steps, versions
 
 - A **view** answers one question with one diagram. Its heading is
-  `<Kind>: <claim>`. Views are `V1`, `V2`, ... by position.
+  `<Kind>: <claim>`. Views are `V1`, `V2`, ... by position. (An inspection
+  pairs its views between rounds by kind and title instead: see "The
+  inspection file".)
 - A **decision** is a fork only the person can settle: `D1`, `D2`, ... as you
   number them, 2 to 4 options, at most one recommended.
 - A **step** is one small piece of implementation, numbered, with the steps it
@@ -440,7 +442,8 @@ The author pushed and replied; the person runs `/inspect <pr>` again.
 2. Revise the same `inspect-<pr>.md`: set `round 2` and the new head's
    `commit <sha>` in the header, add a
    **Review vs actual** view as `V1`, update the other views for the new code
-   (same ids), and add `## Published` with one entry per published comment:
+   (same object ids; keep a view's kind and title while its claim holds, since
+   the tab pairs views between rounds by those, not by position), and add `## Published` with one entry per published comment:
    its thread, the reply, what the code shows, and a verdict. Copy each `C…`
    entry from `published.md` as it is and add `verdict`, `reply` and `actual`
    to its fields, above the quote; the record's extra fields may stay.
@@ -449,7 +452,8 @@ The author pushed and replied; the person runs `/inspect <pr>` again.
    line "Written on GitHub directly, not from the tab." Threads other people
    started are context; never list or judge them.
 4. New code since the last round gets findings, as in round 1. Finding ids may
-   start again at `F1`: the tab starts every round's decisions fresh.
+   start again at `F1` (`F1` in round 2 is a new finding): the tab starts every
+   round's decisions fresh.
 5. Check, render, look, open, stop.
 
 ## What you can and can't do
@@ -558,8 +562,14 @@ inspections. The diff you stored sits beside it as `inspect-<pr>.diff`.
 - **Anchors, verdicts and file groups are list lines after the d2 block, never
   inside it**: d2 would read `anchor:` as a child shape.
 - Ids: views `V1…` by position, findings `F1…` and published comments `C1…` as
-  you number them, objects by d2 id. Keep them stable across revisions and
-  rounds; the tab's state and the "since round 1" outlines hang on them.
+  you number them, objects by d2 id. While you revise within a round, keep them
+  all: the person's keep and dismiss choices hang on them.
+- Between rounds, **object ids stay stable**: the "since round 1" outlines and
+  Review vs actual hang on them. Views are matched by kind and title, not by
+  position, so Review vs actual can go first in round 2 (a reworded title still
+  pairs when it is the only view of its kind, or shares enough objects). `C…`
+  ids are copied from `published.md` as they are. Finding ids may restart at
+  `F1` each round.
 - A finding's fields come first, then its text. Everything after the fields is
   published, Markdown included.
 
@@ -647,7 +657,8 @@ large PR is the author's choice; your job is to make it reviewable.
   checks the picture against it.
 - **Mark what changed** with `new`, `changed` and `removed`, exactly as in a plan.
 - **Name boxes as the code does**, so the person can find each one.
-- **Keep ids stable across rounds**, and reuse round 1's ids in Review vs actual.
+- **Keep object ids stable across rounds**, and reuse round 1's ids in Review
+  vs actual. Views pair up by kind and title, so their order may change.
 - **Look at your renders** before you open the tab.
 
 ## What the check checks for inspections

@@ -155,7 +155,9 @@ export class CommentPopup {
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_family(mono)
           .text_color(ln.type === "+" ? t.ansi2 : ln.type === "-" ? t.ansi1 : t.muted).child(ln.text || " "))));
     return v_flex().gap(6).flex_none().child(head).child(body)
-      .when(!!l.reason && !this.picking && this.choice === 0, (el) => el.child(div().text_size(11).text_color(t.dim).truncate().child("File-level: " + l.reason)));
+      .when(!!l.reason && !this.picking && this.choice === 0, (el) => el.child(h_flex().gap(6).items_start()
+        .child(div().pt(1).child(icon("alert", t.ansi3, 11)))
+        .child(div().flex_1().min_w(0).text_size(11).line_height(1.4).text_color(t.muted).child("Lands on the file: " + l.reason))));
   }
 
   close() {

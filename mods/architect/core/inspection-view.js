@@ -2,7 +2,7 @@
 // stepped through, where a comment lands with a few lines of that place, and the overview's files by module.
 // Pure: the tab draws these and keeps no logic of its own.
 import { canonicalObjectId } from "./hits.js";
-import { findingDecision, groupFindings, isSeen } from "./session.js";
+import { findingDecision, groupFindings, isSeen, publishedThisRound } from "./session.js";
 import { objectFiles, commentPlacement, findingPlacement } from "./inspection.js";
 import { parseAnchor, describePlacement, resolvePlacement } from "./placement.js";
 import { diffFile, linesAround, diffStats, filesMatching } from "./diffmap.js";
@@ -68,8 +68,8 @@ export function objectBadges(inspection, session) {
 /**
  * The right column's findings: the groups of groupFindings (drift from an approved plan included, so the counts match
  * what Publish does), narrowed to one object (and what is inside it) when one is
- * selected, plus `order` (the ids n and p step through: the list, then the not-real group when it is open), `undecided`
- * and `handled` (every finding decided).
+ * selected, plus `order` (the ids n and p step through: the list, then the not-real group when it is open), `undecided`,
+ * `handled` (every finding decided) and `toDecide` (what the "to decide" status shows: nothing once the round is published).
  */
 export function findingsColumn(inspection, session, { object = null, showNotReal = false } = {}) {
   const groups = groupFindings(inspection, session);
@@ -78,7 +78,8 @@ export function findingsColumn(inspection, session, { object = null, showNotReal
   const order = [...review, ...drift, ...(showNotReal ? notReal : [])].map((x) => x.finding.id);
   const all = [...groups.review, ...groups.drift, ...groups.notReal];
   const undecided = all.filter((x) => x.decision.state === "open").length;
-  return { review, notReal, drift, order, undecided, total: inspection.findings.length, handled: all.length > 0 && undecided === 0 };
+  const published = publishedThisRound(session);
+  return { review, notReal, drift, order, undecided, toDecide: published ? 0 : undecided, published, total: inspection.findings.length, handled: all.length > 0 && undecided === 0 };
 }
 
 /** The finding after (step 1) or before (step -1) the current one in `order`; the first or last when none is current. */

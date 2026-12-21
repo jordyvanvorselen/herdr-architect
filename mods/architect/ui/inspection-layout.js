@@ -144,8 +144,7 @@ function footer(tab, t) {
 }
 
 function counts(t, state) {
-  const c = state.counts ?? {};
-  const undecided = c.undecided ?? 0;
+  const undecided = state.toDecide ?? 0;
   return h_flex().gap(10).items_center().min_w(0)
     .child(div().text_size(12.5).text_color(state.summary === "Nothing drafted yet" ? t.dim : t.foreground).truncate().child(state.summary))
     .when(undecided > 0, (el) => el.child(pill(t, `${undecided} to decide`, { color: t.ansi3 })));
@@ -196,7 +195,7 @@ function notice(tab, t) {
   if (n.url) actions.push(button(t, "notice-open", n.kind === "error" ? "Open on GitHub" : "View the review", () => tab.openUrl(n.url), { size: "sm" }));
   if (n.kind === "error") actions.push(button(t, "notice-retry", "Try again", (_e, cx) => tab.pressPublish(cx), { size: "sm", kind: "primary" }));
   actions.push(iconButton(t, "notice-close", "close", (_e, cx) => { tab.notice = null; cx.notify(); }));
-  return strip(t, tone, icon(n.kind === "error" ? "alert" : n.kind === "info" ? "doc" : "check", tone, 15), n.title, n.message, actions);
+  return strip(t, tone, icon(n.kind === "error" || n.kind === "warning" ? "alert" : n.kind === "info" ? "doc" : "check", tone, 15), n.title, n.message, actions);
 }
 
 function strip(t, tone, mark, title, message, actions) {

@@ -1,23 +1,28 @@
-// The publish confirm: every comment with its text and where it lands, the verdict, warnings and what blocks, in round 2
-// the replies and the threads to resolve. It reads what the tab fetched from GitHub (bus.js stash) and computes the
-// confirm itself as the person changes the verdict, the summary or a tick; the tab checks it again before posting.
+// The publish confirm: every comment with its full text and where it lands, the verdict, warnings and what blocks, in
+// round 2 the replies and the threads to resolve. It reads what the tab fetched from GitHub (bus.js stash) and computes the
+// confirm itself as the person changes the verdict, the summary or a tick. Publish sends the fingerprint of what is on
+// screen; the tab posts only if a fresh confirm still has it.
 import { InputState, Input } from "gpui-base";
 import { props, closeOverlay, theme, settings } from "herdr";
 import { post, unstash } from "./bus.js";
 import { confirmWith } from "./publisher.js";
+import { foldText } from "../core/publish.js";
 import { div, h_flex, v_flex, alpha, button, icon, pill } from "./style.js";
 
 export class ConfirmPublish {
   init(_view, cx) {
     this.p = props() ?? {};
     this.shelf = unstash(this.p.key);
-    this.verdict = null;
-    this.resolves = {};
-    this.summary = "";
+    const initial = this.shelf?.initial ?? {};
+    this.verdict = initial.verdict ?? null;
+    this.resolves = { ...(initial.resolves ?? {}) };
+    this.summary = initial.summary ?? "";
     this.sent = false;
-    this.input = InputState.new({ placeholder: "One line for the review body (optional)" });
+    this.open = new Set(); // keys of long texts the person unfolded
+    this.shown = null; // the confirm as last drawn: what Publish commits to
+    // Enter in the summary does nothing on purpose: publishing is ⌘↵ only, as everywhere else in the mod.
+    this.input = InputState.new({ placeholder: "One line for the review body (optional)", value: this.summary });
     this.input.on("change", (_e, cx) => { this.summary = this.input.value(); cx.notify(); });
-    this.input.on("submit", () => this.publish());
     this.handle = cx.focus_handle();
     this.handle.focus();
   }
@@ -28,15 +33,16 @@ export class ConfirmPublish {
   }
 
   publish() {
-    const m = this.model();
+    const m = this.shown;
     if (this.sent || !m?.button.enabled) return;
     this.sent = true;
-    post(this.p.key, { type: "publish", token: this.p.token, verdict: m.verdict, summary: this.summary, resolves: this.resolves });
+    post(this.p.key, { type: "publish", token: this.p.token, verdict: m.verdict, summary: this.summary, resolves: this.resolves, fingerprint: m.fingerprint });
     closeOverlay(this.p.overlay);
   }
 
   render() {
     const t = theme(), m = this.model();
+    this.shown = m;
     const root = v_flex().id("confirm-publish").size_full().bg(t.popover).text_color(t.foreground)
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
@@ -73,12 +79,14 @@ export class ConfirmPublish {
             .child(pill(t, c.author === "AI" ? "AI" : "yours", { color: c.author === "AI" ? t.ansi5 : t.accent }))
             .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_family(mono).child(c.placement?.path ?? "nowhere"))
             .child(div().flex_none().text_size(11).text_color(t.muted).child(c.where)))
-          .child(div().text_size(12).line_height(1.45).text_color(t.foreground).child(clip(c.body, 220)))
-          .when(!!c.placement?.downgraded && !!c.placement?.reason, (el) => el.child(div().text_size(11).text_color(t.dim).child("On the file: " + c.placement.reason)))))
+          .child(this.fullText(t, "c:" + c.key, c.body))
+          .when(!!c.note, (el) => el.child(h_flex().gap(6).items_start()
+            .child(div().pt(1).child(icon("alert", t.ansi3, 11)))
+            .child(div().flex_1().min_w(0).text_size(11).line_height(1.4).text_color(t.muted).child(c.note))))))
         .children(m.replies.map((r) => v_flex().p(10).gap(5).rounded(8).bg(t.surface ?? t.background).border_1().border_color(t.border)
           .child(h_flex().gap(8).items_center().child(pill(t, "reply", { color: t.accent }))
             .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(`${r.publishedId}: ${r.target}`)))
-          .child(div().text_size(12).line_height(1.45).child(clip(r.body, 220)))))
+          .child(this.fullText(t, "r:" + r.publishedId, r.body))))
         .when(m.resolves.length > 0, (el) => el.child(div().pt(4).text_size(10.5).font_semibold().text_color(t.dim).child("RESOLVE THREADS")))
         .children(m.resolves.map((r) => this.resolveRow(t, r)))
         .child(v_flex().pt(6).gap(6)
@@ -89,7 +97,22 @@ export class ConfirmPublish {
       .child(h_flex().flex_none().px(20).py(14).gap(10).items_center().border_t(1).border_color(t.border)
         .child(div().flex_1().min_w(0).text_size(12).line_height(1.4).text_color(m.outcome === "blocked" ? t.ansi1 : t.muted).child(m.note))
         .child(button(t, "cp-cancel", "Cancel", () => closeOverlay(this.p.overlay)))
-        .child(button(t, "cp-publish", m.button.label, () => this.publish(), { kind: "primary", enabled: m.button.enabled && !this.sent, iconName: m.button.enabled ? "send" : null })));
+        .child(button(t, "cp-publish", m.button.label, () => this.publish(), { kind: "primary", enabled: m.button.enabled && !this.sent, iconName: m.button.enabled ? "send" : null, hint: m.button.enabled ? "⌘↵" : null })));
+  }
+
+  /** The text exactly as it is posted, line by line; a long one folds to its start with one click to show the rest. */
+  fullText(t, key, text) {
+    const open = this.open.has(key);
+    const fold = foldText(text);
+    const lines = open || !fold.more ? String(text ?? "").replace(/\r\n?/g, "\n").trim().split("\n") : fold.lines;
+    const body = v_flex().gap(0).text_size(12).line_height(1.45).text_color(t.foreground)
+      .children(lines.map((l) => (l.trim() ? div().child(l) : div().h(8))));
+    if (!fold.more) return body;
+    return v_flex().gap(4).child(body)
+      .child(h_flex().id("fold-" + key).gap(5).items_center().cursor_pointer().text_size(11.5).text_color(t.accent).hover((s) => s.opacity(0.8))
+        .on_click((_e, cx) => { if (open) this.open.delete(key); else this.open.add(key); cx.notify(); })
+        .child(icon(open ? "chevron-down" : "chevron-right", t.accent, 11))
+        .child(open ? "Show less" : `Show all · ${fold.more}`));
   }
 
   verdictChip(t, v, on) {
@@ -125,12 +148,7 @@ export class ConfirmPublish {
   }
 
   close() {
-    if (!this.sent) post(this.p.key, { type: "confirm-cancel" });
+    if (!this.sent) post(this.p.key, { type: "confirm-cancel", token: this.p.token });
     this.input?.release();
   }
-}
-
-function clip(text, max) {
-  const s = String(text ?? "").trim();
-  return s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
 }

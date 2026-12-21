@@ -415,3 +415,62 @@ version lives, as for 0.1.1). SPEC-INSPECT.md: status line, the build's decision
   module map, some anchors); every kept line is verbatim, and the excerpt alone passes `architect check` with 0 errors.
 - Every command in the README and install guide was run: `init --inspect`, `check`/`render`/`open --dry-run` with `--inspect`, the
   install guide's copy of `inspect-rate-limiter`, and `--help`. Troubleshooting rows quote the titles in `core/github.js`.
+
+## Inspections: fixes after two reviews (publish safety and UX)
+
+What exists now: the eight publish-safety rules (S1–S8) and the eight UX fixes (U1–U8) of the two reviews, each with a test named
+after its guarantee (`test/publish.test.mjs` "publish safety", `test/publisher.test.mjs`, `test/inspection-session.test.mjs`,
+`test/inspection.test.mjs`, `test/claims.test.mjs`, `test/vocabulary.test.mjs`). 498 tests pass. Every claim was checked in the
+code first; all were right.
+
+### Decisions taken
+
+- **S1**: `postedBody(text, placement, {author})` prefixes "About `X`:" for AI findings only. Planned comments carry a `note`
+  ("Lands on the file: the declaration of X is not in the diff"), shown in the confirm with a warning icon; the comment popup
+  says the same (wrapped, no longer truncated).
+- **S2**: the confirm shows every comment and reply in full, line by line. Texts over ~10 lines fold to 8 (`foldText` in
+  core/publish.js) with "Show all · 6 more lines", one click. The dialog's height now follows the folded text.
+- **S3**: `confirmModel` returns a `fingerprint` (outcome, verdict, summary, commit, cleanup, every comment's key/body/place,
+  replies, ticked resolves). The dialog posts the fingerprint of what it last drew; the tab posts only if `stillAsConfirmed`
+  (ui/publisher.js) agrees, else shows the strip "The inspection changed" and reopens the confirm keeping verdict, summary and
+  ticks. `confirm-cancel` now carries its token, so a replaced dialog closing late can't cancel the new one (found while testing).
+- **S4**: the step machine got a `session` step (`save-session`, executed by `io.saveSession`, which applies `recordPublish`):
+  order is write-record → save-session → remove-marker, and the marker is removed only when both saves worked. The toast then says
+  "The review is on GitHub, but couldn't save …". A leftover marker turns the footer button into "Record the last publish"
+  (`publishState(…, {leftover})`). `nextPublishedRecord` ignores a review it already holds (same round and url), and the confirm
+  drops comments and replies the record already holds for the current round, with a warning.
+- **S5**: CONTEXT_QUERY reads the pending review's comments; `onlyMarkersComments` allows the cleanup only when every comment is one
+  the marker recorded (and all were read); otherwise the "pending-review" blocker.
+- **S6/S8**: `startedByThisRun`: a pending review is adopted (timeout) or deleted (other start error, new step `check-started`) only
+  when empty and created after the run started, allowing two minutes of clock difference. A failed marker write rolls the
+  review back with the new failure "Couldn't start publishing safely".
+- **S7**: `documentType`: Steps or Decisions always mean a plan; the PR title rule applies otherwise. `sessionKind` keeps the two
+  session kinds apart in both parsers, and the Inspection tab now keeps its draft in `inspection.json` (it picks up an earlier
+  build's `state.json` once, only when that is an inspection's), so a plan's `state.json` is never read or overwritten.
+- **U1**: `recordPublish` keeps the person's finding decisions (and comments written while the publish ran, `commentIds`);
+  `toDecide` (publishState, findingsColumn) is 0 once the round is published; y/x on a published finding do nothing (no advance).
+- **U6**: `findingDecision` marks the agent's not-real default `byAgent`; counts have `dismissed` (the person's) and `notReal`.
+- **U5**: `pictureReady`: badges and verdict tags wait for the PNG (or the SVG when there is no rsvg or rasterising failed).
+- **U7**: `readThreadsQuietly` runs the read-only prepare once per round when round 2 opens (no progress, errors swallowed).
+- **U3**: `matchingFinding` (core/claims.js) pairs a verdict with the drift finding on its object whose verdict and note match best.
+  The example's F2 is on the edge and its Plan vs actual has a `- plan:` line (`v2, approved 2026-12-12` are example values).
+- **Robustness found while testing**: `saveSession` is serialised (two concurrent compare-and-swap writes made the second throw,
+  which stopped the tab's message loop and left it "confirming"), and the Plan tab's inbox loop survives a failing message. Plan
+  tab behaviour is otherwise unchanged.
+- Button hint: `button(…, {hint: "⌘↵"})` in ui/style.js; Enter in the confirm's summary does nothing.
+- Debug hooks: `confirm: {stale: true}` (S3), `closeOverlays`, `probe` (writes the tab's phase/token/notice to `probe.json`).
+
+### How it was verified
+
+`npm test`, `tsc --noUnusedLocals --noUnusedParameters` over core/ui/main/bin (no unused declarations), `herdr-app check` via
+scripts/sync.sh. Tabs opened with `herdr-app do tab.new` on scratch copies (debug + fake gh), driven by debug.json, captured with
+`herdr-app shot`, then closed and the person's tab reselected: footer "1 mine · 2 AI kept · 1 not real"; the confirm with a
+14-line comment folded and the ⌘↵ hint; the stale confirm refused and reopened; publish with a dismissal kept afterwards and no
+"to decide" pill; round 2 with "Started by maria" on a let-go card before any Publish press; Plan vs actual of the rate-limiter
+example with each drift once; the Plan tab on csv-export. Nothing was posted to GitHub.
+
+### Open
+
+- Not exercised with real input: Enter/⌘↵ in the confirm, "Show all" clicks, real gh. MANUAL-TEST.md I27–I33 and
+  "Before the first real publish" (M1–M12, M3b, S3) list what a person must check.
+- The record-write and draft-save failure paths are covered by tests only.

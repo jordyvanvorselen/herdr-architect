@@ -109,14 +109,14 @@ export class PlanTab {
     cx.spawn(async (cx) => {
       for (;;) {
         const msg = await this.inbox.next();
-        await this.receive(msg, cx);
+        try { await this.receive(msg, cx); } catch { /* one bad message must not stop the tab listening */ }
         cx.notify();
       }
     });
     cx.spawn(async (cx) => {
       await ensureDir(this.rendersDir);
       await ensureDir(this.dataDir + "/snapshots");
-      this.session = this.readSession(await readText(this.dataDir + "/state.json"));
+      this.session = this.readSession(await this.readSessionText());
       this.classes = await readText(MOD_DIR() + "/d2/classes.d2");
       this.tools = await probeTools();
       // Test hook: props {debug: true, simulate: "no-d2" | "no-rsvg"} stands in for an uninstalled tool.
@@ -159,6 +159,15 @@ export class PlanTab {
 
   readSession(text) {
     return parseSession(text);
+  }
+
+  /** The text of this tab's session file (the Inspection tab keeps its own file). */
+  async readSessionText() {
+    return readText(this.dataDir + "/" + this.sessionFile());
+  }
+
+  sessionFile() {
+    return "state.json";
   }
 
   watch(cx) {
@@ -300,6 +309,7 @@ export class PlanTab {
       if (!c?.ok || this.png[c.hash]?.[2]) continue;
       const path = await rasterise({ compiled: c, scale: pngScale(2, c.hits.viewBox), rsvg: this.tools.rsvg });
       if (path) { (this.png[c.hash] ??= {})[pngScale(2, c.hits.viewBox)] = path; cx.notify(); }
+      else { (this.png[c.hash] ??= {}).failed = true; cx.notify(); }
     }
   }
 
@@ -316,8 +326,12 @@ export class PlanTab {
 
   // ---------- the session ----------
 
-  async saveSession() {
-    await writeText(this.dataDir + "/state.json", JSON.stringify(this.session, null, 2) + "\n");
+  /** Saves one at a time: two writes racing on the same file would make the second fail. */
+  saveSession() {
+    const write = () => writeText(this.dataDir + "/" + this.sessionFile(), JSON.stringify(this.session, null, 2) + "\n");
+    const next = (this.saving ?? Promise.resolve()).then(write, write);
+    this.saving = next.catch(() => {});
+    return next;
   }
 
   update(cx, next) {

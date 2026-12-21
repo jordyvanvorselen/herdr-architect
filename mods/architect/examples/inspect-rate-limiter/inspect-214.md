@@ -74,6 +74,7 @@ gateway.limiter -> gateway.router: passes requests under the limit {class: new}
 gateway.router -> api.throttle: forwards order requests {class: removed}
 gateway.router -> api.handlers: forwards every request {class: changed}
 ```
+- plan: "Rate limits move to the gateway" v2, approved 2026-12-12, step 1 of 3
 - verdict gateway.limiter: built differently, logs every request over the limit instead of once per key per minute
 - verdict counters: as planned
 - verdict (gateway.limiter -> counters)[0]: built differently, counts per key and URL path
@@ -93,7 +94,7 @@ If the pod stops or Redis blips between `INCR` and `EXPIRE`, this bucket never e
 
 ### F2: Order ids give every order its own counter
 - anchor: line gateway/limiter/limiter.go:58
-- object: gateway.limiter
+- object: (gateway.limiter -> counters)[0]
 - verdict: built differently, the plan counts per key; this counts per key and full URL path
 `routeOf` uses the raw path, so `/orders/41` and `/orders/42` are counted separately. A client that walks through order ids never reaches the limit, which is the client the plan is about. Could we count per key only, as in the plan, or per route template?
 

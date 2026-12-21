@@ -36,7 +36,7 @@ export function icon(name, color, size = 14) {
 }
 
 /** A button: primary (solid), quiet (raised) or ghost (text only). */
-export function button(t, id, text, onClick, { kind = "quiet", enabled = true, size = "md", iconName = null } = {}) {
+export function button(t, id, text, onClick, { kind = "quiet", enabled = true, size = "md", iconName = null, hint = null } = {}) {
   const h = size === "sm" ? 26 : 32;
   const look = {
     primary: { bg: enabled ? t.solid : t.raised, fg: enabled ? t.solid_foreground : t.dim, border: enabled ? t.solid : t.border },
@@ -49,6 +49,7 @@ export function button(t, id, text, onClick, { kind = "quiet", enabled = true, s
   if (look.border) el = el.border_1().border_color(look.border);
   if (iconName) el = el.child(icon(iconName, look.fg, size === "sm" ? 12 : 14));
   el = el.child(text);
+  if (hint) el = el.child(div().pl(2).text_size(11).opacity(0.65).child(hint));
   if (!enabled) return el;
   return el.cursor_pointer()
     .when(kind === "ghost", (e) => e.hover((s) => s.bg(t.hover).text_color(t.foreground)))

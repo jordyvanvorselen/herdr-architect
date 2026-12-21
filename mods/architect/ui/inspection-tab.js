@@ -13,17 +13,17 @@ import { shortHash } from "../core/render.js";
 import {
   parseInspectionSession, parseSession, bumpRound, baseRound, pruneInspectionDraft, findingDecision, keepFinding, dismissFinding, editFinding,
   upsertComment, removeComment, toggleSeen, publishState, recordPublish, defaultVerdict, setResolve, threadDecision, followUp, acceptThread, letGo,
-  clearThread, adoptRound, REVIEW_VERDICTS,
+  clearThread, adoptRound, sessionKind, REVIEW_VERDICTS,
 } from "../core/session.js";
 import { driftColumn, publishedColumn, publishedObject, planApproval } from "../core/claims.js";
 import { objectBadges, findingsColumn, stepFinding, viewIndexForObject, landing } from "../core/inspection-view.js";
-import { preparePublish, startPublish } from "../core/publish.js";
+import { preparePublish, startPublish, foldText } from "../core/publish.js";
 import { failure } from "../core/github.js";
 import { parsePublishingMarker, parsePublishedRecord } from "../core/published-record.js";
 import { DATA_ROOT, ensureDir, readText, writeText } from "./files.js";
 import { compileView } from "./pipeline.js";
 import { stash, post } from "./bus.js";
-import { runProgram, publishFiles, confirmWith, PublishGate } from "./publisher.js";
+import { runProgram, publishFiles, confirmWith, stillAsConfirmed, PublishGate } from "./publisher.js";
 import { renderInspectionTab } from "./inspection-layout.js";
 import { fakeGh, fakeGhWanted } from "./fake-gh.js";
 import { VERDICT_TONES } from "./cards.js";
@@ -36,7 +36,9 @@ export class InspectionTab extends PlanTab {
     this.showNotReal = false;
     this.showAsPlanned = false;
     this.showFixed = false;
-    this.knownThreads = null; // the review threads the last Publish press read from GitHub, for "can't resolve" reasons
+    this.knownThreads = null; // the review threads last read from GitHub (quietly when round 2 opens, or by Publish), for "can't resolve" reasons
+    this.threadsAsked = null; // the round whose threads were read quietly, so it happens once per round
+    this.leftover = false; // a marker of an earlier publish is still next to the inspection
     this.record = null; // the parsed .published.md
     this.planApproval = null;
     this.verdictMenu = false;
@@ -80,12 +82,26 @@ export class InspectionTab extends PlanTab {
     return parseInspectionSession(text);
   }
 
+  /** Its own file, so a plan's state.json under the same key is never read or overwritten. */
+  sessionFile() {
+    return "inspection.json";
+  }
+
+  /** inspection.json; a draft an earlier build kept in state.json is picked up once, only when it is an inspection's. */
+  async readSessionText() {
+    const own = await readText(this.dataDir + "/inspection.json");
+    if (own != null) return own;
+    const old = await readText(this.dataDir + "/state.json");
+    try { return sessionKind(JSON.parse(old ?? "null")) === "inspection" ? old : null; } catch { return null; }
+  }
+
   // ---------- loading ----------
 
   async load(cx, force = false) {
     const gen = ++this.gen;
-    const [text, diffText, recordText] = await Promise.all([readText(this.planPath), readText(this.diffPath), readText(this.files.published)]);
+    const [text, diffText, recordText, markerText] = await Promise.all([readText(this.planPath), readText(this.diffPath), readText(this.files.published), readText(this.files.publishing)]);
     if (gen !== this.gen) return;
+    this.leftover = !!parsePublishingMarker(markerText);
     if (text == null) {
       this.status = "missing";
       this.text = null;
@@ -113,6 +129,7 @@ export class InspectionTab extends PlanTab {
     if (this.session.round !== roundBefore) this.enterRound(this.session.round);
     if (this.plan.views.some((v) => v.verdictKind === "plan")) await this.readPlanApproval(gen);
     if (gen !== this.gen) return;
+    this.readThreadsQuietly(cx);
     cx.notify();
     if (!sameDoc || force) await this.compileAll(gen, themeText, cx);
     if (gen !== this.gen) return;
@@ -136,6 +153,7 @@ export class InspectionTab extends PlanTab {
     this.showNotReal = false;
     this.showFixed = false;
     this.knownThreads = null;
+    this.threadsAsked = null;
     this.prepared = null;
     this.verdictMenu = false;
     const review = this.plan.views.findIndex((v) => v.verdictKind === "review");
@@ -235,7 +253,28 @@ export class InspectionTab extends PlanTab {
   }
 
   publishState() {
-    return publishState(this.plan, this.session, { refused: this.refusedThreads() });
+    return publishState(this.plan, this.session, { refused: this.refusedThreads(), leftover: this.leftover });
+  }
+
+  /**
+   * Round 2: reads the review threads once when the round opens (read-only gh, no progress shown), so every card says from
+   * the start whether its thread can be resolved. Without gh, offline or signed out nothing changes: the reasons then come
+   * with the first Publish press, which says what is wrong.
+   */
+  readThreadsQuietly(cx) {
+    if (!this.plan?.published.length || this.knownThreads || this.phase || this.threadsAsked === this.session?.round) return;
+    this.threadsAsked = this.session.round;
+    const round = this.session.round;
+    cx.spawn(async (cx) => {
+      try {
+        await ensureDir(this.ghDir);
+        const run = await runProgram(preparePublish({ pr: this.pr, round2: true, marker: null, ghDir: this.ghDir }), this.io());
+        if (this.closed || this.phase || this.session?.round !== round || run.result.status !== "ready") return;
+        this.knownThreads = run.result.threads ?? null;
+        this.facts ??= run.result.facts;
+        cx.notify();
+      } catch { /* quiet by design: the Publish press reports problems */ }
+    });
   }
 
   /** Which right column the current view gets: "drift" (Plan vs actual), "published" (Review vs actual in round 2) or "findings". */
@@ -276,6 +315,15 @@ export class InspectionTab extends PlanTab {
     if (kind === "published") return this.publishedColumn().groups.reduce((n, g) => n + g.items.length, 0);
     const c = this.column();
     return c.review.length + c.notReal.length + c.drift.length;
+  }
+
+  /**
+   * Whether a view's picture is the one it keeps: the sharp PNG, or the SVG when there is no rsvg-convert or the PNG
+   * failed. Badges and verdict tags are drawn only then.
+   */
+  pictureReady(view, pic) {
+    const c = this.compiled[view.id];
+    return pic?.kind === "png" || !this.tools?.rsvg || !!(c && this.png?.[c.hash]?.failed);
   }
 
   objectBadgesFor() {
@@ -387,16 +435,18 @@ export class InspectionTab extends PlanTab {
 
   // ---------- findings ----------
 
+  /** Keep or dismiss (a second press undoes); true when something changed. A published finding is settled: nothing happens. */
   decide(id, action, cx) {
     const f = this.plan?.findings.find((x) => x.id === id);
-    if (!f || !this.session) return;
+    if (!f || !this.session) return false;
     const state = findingDecision(this.session, f).state;
-    if (state === "published") return;
+    if (state === "published") return false;
     let next;
     if (action === "keep") next = state === "kept" ? undecide(this.session, id) : keepFinding(this.session, id);
     else if (action === "dismiss") next = state === "dismissed" ? undecide(this.session, id) : dismissFinding(this.session, id);
-    else return;
+    else return false;
     this.update(cx, next);
+    return true;
   }
 
   openFindingEditor(id, _cx) {
@@ -406,7 +456,7 @@ export class InspectionTab extends PlanTab {
     if (d.state === "published") return;
     const land = landing(this.plan, this.diffMap, { finding: f });
     this.overlay({
-      mod: "architect", kind: "popup", width: 460, height: land ? 400 : 300,
+      mod: "architect", kind: "popup", width: 460, height: land ? (land.reason ? 416 : 400) : 300,
       props: { kind: "comment", mode: "finding", key: this.key, id: f.id, about: `${f.id}: ${f.title}`, text: d.text, original: f.body, editing: true, landing: land, noDiff: !this.diffMap },
     });
   }
@@ -475,7 +525,7 @@ export class InspectionTab extends PlanTab {
     const id = comment?.id ?? "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
     const land = landing(this.plan, this.diffMap, { objectId: target.object ?? null, viewId: target.view ?? null, chosen: comment?.placement ?? null });
     this.overlay({
-      mod: "architect", kind: "popup", width: 460, height: land ? 410 : 290,
+      mod: "architect", kind: "popup", width: 460, height: land ? (land.reason ? 426 : 410) : 290,
       props: {
         kind: "comment", mode: "inspection", key: this.key, id, target, about: this.describe(target), text: comment?.text ?? "",
         editing: !!comment, landing: land, noDiff: !this.diffMap, pr: this.pr,
@@ -495,7 +545,8 @@ export class InspectionTab extends PlanTab {
     else if (msg.type === "follow-up") this.update(cx, followUp(this.session, msg.id, msg.text));
     else if (msg.type === "verdict") this.chooseVerdict(msg.verdict, cx);
     else if (msg.type === "publish") await this.publish(msg, cx);
-    else if (msg.type === "confirm-cancel" && this.phase === "confirming") { this.phase = null; this.confirmToken = null; stash(this.key, null); }
+    // Only the confirm that is open now can cancel: a replaced one closing late must not take the new one down.
+    else if (msg.type === "confirm-cancel" && this.phase === "confirming" && msg.token === this.confirmToken) { this.phase = null; this.confirmToken = null; stash(this.key, null); }
   }
 
   chooseVerdict(verdict, cx) {
@@ -532,7 +583,7 @@ export class InspectionTab extends PlanTab {
 
   confirmBase() {
     const p = this.prepared ?? {};
-    return { inspection: this.plan, diff: this.diffMap, session: this.session, facts: p.facts ?? null, threads: p.threads ?? null, marker: p.marker ?? null, markerReview: p.markerReview ?? null };
+    return { inspection: this.plan, diff: this.diffMap, session: this.session, facts: p.facts ?? null, threads: p.threads ?? null, marker: p.marker ?? null, markerReview: p.markerReview ?? null, record: this.record };
   }
 
   fail(f, cx) {
@@ -542,12 +593,12 @@ export class InspectionTab extends PlanTab {
   }
 
   /** The footer's button: reads what GitHub knows, then opens the confirm. Nothing is posted here. */
-  pressPublish(cx) {
+  pressPublish(cx, { initial = null } = {}) {
     if (this.phase || !this.plan || !this.session) return;
     if (!this.publishState().enabled) return;
     this.phase = "preparing";
     this.progress = "Reading the pull request…";
-    this.notice = null;
+    if (!initial) this.notice = null;
     this.verdictMenu = false;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -555,6 +606,7 @@ export class InspectionTab extends PlanTab {
         await ensureDir(this.ghDir);
         if (this.debug) await ensureDir(this.dataDir + "/fake");
         const marker = parsePublishingMarker(await readText(this.files.publishing));
+        this.leftover = !!marker;
         const run = await runProgram(
           preparePublish({ pr: this.pr, round2: this.plan.published.length > 0, marker, ghDir: this.ghDir }),
           this.io(), { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
@@ -562,13 +614,7 @@ export class InspectionTab extends PlanTab {
         this.facts = run.result.facts;
         this.knownThreads = run.result.threads ?? null;
         this.prepared = { facts: run.result.facts, threads: run.result.threads, markerReview: run.result.markerReview, marker };
-        this.confirmToken = "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
-        stash(this.key, { token: this.confirmToken, base: () => this.confirmBase() });
-        const model = confirmWith(this.confirmBase()).model;
-        const rows = model.comments.length + model.replies.length + model.resolves.length;
-        const height = Math.max(340, Math.min(660, 300 + rows * 62 + (model.warnings.length + model.blockers.length) * 46));
-        this.phase = "confirming";
-        this.overlay({ mod: "architect", kind: "dialog", width: 600, height, props: { kind: "confirm-publish", key: this.key, token: this.confirmToken } });
+        this.openConfirm(initial);
       } catch (e) {
         this.phase = null;
         this.fail(failure("github", { pr: this.pr, detail: String(e?.message ?? e) }), cx);
@@ -579,6 +625,19 @@ export class InspectionTab extends PlanTab {
     });
   }
 
+  /** Opens the confirm on what was read; `initial` carries the person's verdict, summary and ticks into a reopened one. */
+  openConfirm(initial = null) {
+    this.confirmToken = "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    stash(this.key, { token: this.confirmToken, base: () => this.confirmBase(), initial });
+    const model = confirmWith(this.confirmBase(), initial ?? {}).model;
+    // Each card is about 50 px plus its text, folded as the confirm folds it; very long lists scroll inside the dialog.
+    const textLines = (text) => Math.max(1, foldText(text).lines.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 90)), 0) + (foldText(text).more ? 1 : 0));
+    const cards = [...model.comments, ...model.replies].reduce((h, c) => h + 50 + 19 * textLines(c.body) + (c.note ? 18 : 0), 0);
+    const height = Math.max(340, Math.min(720, 250 + cards + model.resolves.length * 40 + (model.warnings.length + model.blockers.length) * 46));
+    this.phase = "confirming";
+    this.overlay({ mod: "architect", kind: "dialog", width: 600, height, props: { kind: "confirm-publish", key: this.key, token: this.confirmToken } });
+  }
+
   async publish(msg, cx) {
     if (msg.token !== this.confirmToken || !this.gate.begin(msg.token)) return;
     this.confirmToken = null;
@@ -586,9 +645,20 @@ export class InspectionTab extends PlanTab {
     let session = msg.verdict ? { ...this.session, verdict: msg.verdict === defaultVerdict(this.plan, this.session) ? null : msg.verdict } : this.session;
     for (const [id, on] of Object.entries(msg.resolves ?? {})) session = setResolve(session, id, on);
     this.session = session;
-    await this.saveSession();
+    try { await this.saveSession(); } catch { /* the run saves the draft again once the review is out */ }
     const text = this.text;
-    const { model } = confirmWith(this.confirmBase(), { verdict: msg.verdict ?? null, summary: msg.summary ?? "" });
+    const choices = { verdict: msg.verdict ?? null, summary: msg.summary ?? "", resolves: msg.resolves ?? {} };
+    const { model } = confirmWith(this.confirmBase(), choices);
+    // What is posted must be what the person saw: anything that changed since (the file, a popup, a tick) sends them back.
+    if (!stillAsConfirmed(this.confirmBase(), choices, msg.fingerprint)) {
+      this.gate.end();
+      this.phase = null;
+      const f = failure("inspection-changed");
+      this.notice = { kind: "warning", title: f.title, message: f.message };
+      this.openConfirm(choices);
+      cx.notify();
+      return;
+    }
     if (!["review", "resolve-only", "recover"].includes(model.outcome) || !model.button.enabled) {
       this.phase = null;
       this.gate.end();
@@ -598,18 +668,23 @@ export class InspectionTab extends PlanTab {
     this.phase = "publishing";
     this.progress = "Publishing…";
     cx.notify();
+    const round = this.session.round;
     try {
       const previous = parsePublishedRecord(await readText(this.files.published));
+      const io = this.io();
+      // The run saves the draft itself, after the record and before the marker goes, so a crash never posts twice.
+      io.saveSession = async (outcome) => {
+        this.session = recordPublish(this.session, { ...outcome, hash: shortHash(text) });
+        await this.saveSession();
+      };
       const run = await runProgram(
         startPublish({ confirm: model, facts: this.prepared.facts, inspection: this.plan, files: this.files, previous, ghDir: this.ghDir }),
-        this.io(), { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
+        io, { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
       const r = run.result;
       if (r.status === "failed") { this.fail(r.failure, cx); return; }
-      const round = this.session.round;
-      this.session = recordPublish(this.session, { ...r.session, ...(r.threads ?? {}), hash: shortHash(text) });
-      await this.saveSession();
-      await writeText(`${this.dataDir}/snapshots/round${round}.md`, text);
+      try { await writeText(`${this.dataDir}/snapshots/round${round}.md`, text); } catch { /* only the "since round" marks need it */ }
       this.record = parsePublishedRecord(await readText(this.files.published)) ?? this.record;
+      this.leftover = !!parsePublishingMarker(await readText(this.files.publishing));
       this.selectedFinding = null;
       this.focusKey = null;
       this.notice = { kind: r.toast?.kind === "warning" ? "warning" : "success", title: r.toast?.title ?? "Review published", message: r.toast?.message ?? "", url: r.url ?? null };
@@ -696,8 +771,13 @@ export class InspectionTab extends PlanTab {
       if (a.openComment) this.openComment(a.openComment, cx);
       if (a.openFinding) this.openFindingEditor(a.openFinding, cx);
       if (a.publish) this.pressPublish(cx);
+      if (a.closeOverlays) { this.closeOverlays(); this.phase = null; this.confirmToken = null; stash(this.key, null); }
+      if (a.probe) await writeText(this.dataDir + "/probe.json", JSON.stringify({ phase: this.phase, token: this.confirmToken, notice: this.notice, overlays: [...(this.overlays ?? [])], confirmOverlay: this.confirmOverlay ?? null, leftover: this.leftover }, null, 2));
       if (a.confirm) {
-        post(this.key, { type: "publish", token: this.confirmToken, verdict: a.confirm.verdict ?? null, summary: a.confirm.summary ?? "", resolves: {} });
+        const choices = { verdict: a.confirm.verdict ?? null, summary: a.confirm.summary ?? "", resolves: {} };
+        // stale: true stands in for a confirm whose inspection changed while it was open.
+        const fingerprint = a.confirm.stale ? "stale" : confirmWith(this.confirmBase(), choices).model.fingerprint;
+        post(this.key, { type: "publish", token: this.confirmToken, ...choices, fingerprint });
         if (this.confirmOverlay != null) { try { closeOverlay(this.confirmOverlay); } catch { /* closed */ } this.overlays?.delete(this.confirmOverlay); this.confirmOverlay = null; }
       }
     }
@@ -716,8 +796,7 @@ export class InspectionTab extends PlanTab {
     const thread = this.focusKey?.startsWith("thread:") ? this.focusKey.slice(7) : null;
     const advance = () => { const next = stepFinding(order, current, 1); if (next && next !== current) this.selectItem(next, cx); };
     if (ready && (k === "n" || k === "p")) { const next = stepFinding(order, current, k === "n" ? 1 : -1); if (next) this.selectItem(next, cx); }
-    else if (ready && id && k === "y") { this.decide(id, "keep", cx); advance(); }
-    else if (ready && id && k === "x") { this.decide(id, "dismiss", cx); advance(); }
+    else if (ready && id && (k === "y" || k === "x")) { if (this.decide(id, k === "y" ? "keep" : "dismiss", cx)) advance(); }
     else if (id && (k === "e" || k === "enter")) this.openFindingEditor(id, cx);
     else if (thread && (k === "f" || k === "enter")) this.openFollowUp(thread, cx);
     else if (thread && k === "a") { this.settleThread(thread, cx); advance(); }

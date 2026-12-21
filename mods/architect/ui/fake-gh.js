@@ -32,7 +32,7 @@ export function fakeGh({ pr, commit = null, own = false, fail = null, published 
     if (fail === "signed-out" && name === "repo") return { code: 4, stdout: "", stderr: "To get started with GitHub CLI, please run:  gh auth login" };
     const input = readInput ? await readInput(args) : null;
     if (name === "repo") return ok({ nameWithOwner: "acme/example", url: "https://github.com/acme/example" });
-    if (name === "context") {
+    if (name === "context" || name === "find-started" || name === "check-started") {
       return ok({ data: { viewer: { login: "you" }, repository: { pullRequest: {
         id: "PR_1", number: pr, url: `https://github.com/acme/example/pull/${pr}`, state: "OPEN", isDraft: false,
         headRefOid: commit ?? "0".repeat(40), baseRefOid: "1".repeat(40), viewerDidAuthor: own, author: { login: "author" }, reviews: { nodes: [] },

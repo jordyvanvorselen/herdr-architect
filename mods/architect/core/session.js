@@ -16,7 +16,7 @@ export function parseSession(text) {
   if (!text) return emptySession();
   try {
     const data = JSON.parse(text);
-    return data && typeof data === "object" ? { ...emptySession(), ...data } : emptySession();
+    return data && typeof data === "object" && sessionKind(data) !== "inspection" ? { ...emptySession(), ...data } : emptySession();
   } catch {
     return emptySession();
   }
@@ -144,12 +144,23 @@ export function emptyInspectionSession() {
   };
 }
 
-/** Reads an inspection's state.json text; anything unreadable starts a fresh draft. */
+/**
+ * Whose session a parsed state file holds: "inspection" (it says so), "plan" (a Plan tab's: version, chosen options or a send)
+ * or null (nothing to tell). Each tab reads only its own kind, so a plan's state is never taken for an inspection's.
+ */
+export function sessionKind(data) {
+  if (!data || typeof data !== "object") return null;
+  if (data.type === "inspection") return "inspection";
+  if (data.type != null || "chosen" in data || "sent" in data || "version" in data) return "plan";
+  return null;
+}
+
+/** Reads an inspection's session file; anything unreadable, or a plan's session, starts a fresh draft. */
 export function parseInspectionSession(text) {
   if (!text) return emptyInspectionSession();
   try {
     const data = JSON.parse(text);
-    return data && typeof data === "object" ? { ...emptyInspectionSession(), ...data, type: "inspection" } : emptyInspectionSession();
+    return data && typeof data === "object" && sessionKind(data) !== "plan" ? { ...emptyInspectionSession(), ...data, type: "inspection" } : emptyInspectionSession();
   } catch {
     return emptyInspectionSession();
   }
@@ -191,14 +202,16 @@ function findingPublishedThisRound(session, findingId) {
 
 /**
  * Where a finding stands: "kept" (will publish), "dismissed", "open" (undecided, does not publish) or "published".
- * Findings the agent triaged as not real start dismissed. `text` is what would be published: the person's edit or the body.
+ * Findings the agent triaged as not real start dismissed, with `byAgent` set until the person decides themselves.
+ * `text` is what would be published: the person's edit or the body.
  */
 export function findingDecision(session, finding) {
-  if (findingPublishedThisRound(session, finding.id)) return { state: "published", text: finding.body, edited: false };
+  if (findingPublishedThisRound(session, finding.id)) return { state: "published", text: finding.body, edited: false, byAgent: false };
   const own = session.findings[finding.id];
   const text = own?.text ?? finding.body;
-  if (own?.state) return { state: own.state, text, edited: own.text !== undefined && own.text !== finding.body };
-  return { state: finding.real?.answer === "no" ? "dismissed" : "open", text, edited: false };
+  if (own?.state) return { state: own.state, text, edited: own.text !== undefined && own.text !== finding.body, byAgent: false };
+  const notReal = finding.real?.answer === "no";
+  return { state: notReal ? "dismissed" : "open", text, edited: false, byAgent: notReal };
 }
 
 function setFinding(session, id, patch) {
@@ -344,7 +357,8 @@ export function reviewVerdict(inspection, session) {
 
 /** Counts for the footer and the confirm. `comments` is what will be posted as new review comments. */
 export function inspectionCounts(inspection, session, { refused = [] } = {}) {
-  const decisions = inspection.findings.map((f) => findingDecision(session, f).state);
+  const all = inspection.findings.map((f) => findingDecision(session, f));
+  const decisions = all.map((d) => d.state);
   // A thread GitHub won't let this person resolve (or with no thread id) is not counted as one Publish resolves.
   const threads = inspection.published.map((c) => {
     const d = threadDecision(session, c);
@@ -354,7 +368,8 @@ export function inspectionCounts(inspection, session, { refused = [] } = {}) {
   return {
     mine: draftComments(session),
     kept,
-    dismissed: decisions.filter((s) => s === "dismissed").length,
+    dismissed: all.filter((d) => d.state === "dismissed" && !d.byAgent).length,
+    notReal: all.filter((d) => d.state === "dismissed" && d.byAgent).length,
     undecided: decisions.filter((s) => s === "open").length,
     comments: draftComments(session) + kept,
     followUps: threads.filter((t) => t.action === "follow-up").length,
@@ -364,11 +379,14 @@ export function inspectionCounts(inspection, session, { refused = [] } = {}) {
 }
 
 /**
- * The footer: its summary line and the publish button's state, e.g. "3 mine · 2 AI kept · 4 dismissed" with
+ * The footer: its summary line and the publish button's state, e.g. "3 mine · 2 AI kept · 4 dismissed · 1 not real" with
  * "Publish review · 5 comments", or in round 2 "1 follow-up · 3 threads to resolve · 1 open" with "Publish round 2 · Comment".
+ * `toDecide` is the count the "to decide" pill shows: none once the round is published. `leftover`: a marker of an
+ * earlier publish is still there, so the button stays on to record it.
  */
-export function publishState(inspection, session, { refused = [] } = {}) {
+export function publishState(inspection, session, { refused = [], leftover = false } = {}) {
   const counts = inspectionCounts(inspection, session, { refused });
+  const toDecide = publishedThisRound(session) ? 0 : counts.undecided;
   const verdict = reviewVerdict(inspection, session);
   const round2 = inspection.published.length > 0;
   const parts = [];
@@ -380,16 +398,18 @@ export function publishState(inspection, session, { refused = [] } = {}) {
   if (counts.mine) parts.push(`${counts.mine} mine`);
   if (counts.kept) parts.push(`${counts.kept} AI kept`);
   if (counts.dismissed && !round2) parts.push(`${counts.dismissed} dismissed`);
+  if (counts.notReal && !round2) parts.push(`${counts.notReal} not real`);
   const summary = parts.join(" · ") || "Nothing drafted yet";
   const something = counts.comments + counts.followUps + counts.resolves > 0 || verdict !== "comment";
   const round = Math.max(session.round, inspection.round ?? 1);
+  if (!something && leftover) return { enabled: true, label: "Record the last publish", verdict, counts, summary, toDecide };
   if (!something && publishedThisRound(session)) {
-    return { enabled: false, label: `Round ${session.published.round} published`, verdict, counts, summary };
+    return { enabled: false, label: `Round ${session.published.round} published`, verdict, counts, summary, toDecide };
   }
   const onlyRetries = publishedThisRound(session) && counts.resolves > 0 && counts.comments + counts.followUps === 0 && verdict === "comment";
-  if (onlyRetries) return { enabled: true, label: `Resolve ${counts.resolves} ${counts.resolves === 1 ? "thread" : "threads"}`, verdict, counts, summary };
+  if (onlyRetries) return { enabled: true, label: `Resolve ${counts.resolves} ${counts.resolves === 1 ? "thread" : "threads"}`, verdict, counts, summary, toDecide };
   const label = round2 ? `Publish round ${round} · ${REVIEW_VERDICT_LABELS[verdict]}` : `Publish review · ${counts.comments} ${counts.comments === 1 ? "comment" : "comments"}`;
-  return { enabled: something, label, verdict, counts, summary };
+  return { enabled: something, label, verdict, counts, summary, toDecide };
 }
 
 /** Drops draft state for findings and published comments the inspection no longer has, so nothing stale is posted. */
@@ -403,11 +423,13 @@ export function pruneInspectionDraft(session, inspection) {
 }
 
 /**
- * The session once a review went out: the draft is cleared and the publish recorded. Published findings, sent follow-ups
- * and resolved threads show as done for the rest of the round, so nothing is posted twice; a second publish in the same
- * round adds to them. Threads whose resolve failed keep the person's decision, so Publish can try them again.
+ * The session once a review went out: the person's comments (posted now) are cleared and the publish recorded. Their
+ * decisions on findings stay: a dismissed finding stays dismissed, a published one shows as published. Published findings,
+ * sent follow-ups and resolved threads show as done for the rest of the round, so nothing is posted twice; a second publish
+ * in the same round adds to them. Threads whose resolve failed keep the person's decision, so Publish can try them again.
+ * `commentIds` names the comments that went out; one written while the publish ran stays in the draft.
  */
-export function recordPublish(session, { hash, verdict, findings = [], comments = 0, replies = 0, resolved = 0, url = null, at = Date.now(), resolvedIds = [], unresolvedIds = [], repliedIds = [] }) {
+export function recordPublish(session, { hash, verdict, findings = [], comments = 0, replies = 0, resolved = 0, url = null, at = Date.now(), resolvedIds = [], unresolvedIds = [], repliedIds = [], commentIds = null }) {
   const before = publishedThisRound(session) ? session.published : null;
   const sent = session.threadsSent?.round === session.round ? session.threadsSent : null;
   const merge = (a = [], b = []) => [...new Set([...a, ...b])];
@@ -421,8 +443,8 @@ export function recordPublish(session, { hash, verdict, findings = [], comments 
     unresolvedIds.includes(id) || (d.action !== "follow-up" && !resolvedIds.includes(id))));
   return {
     ...session,
-    findings: {},
-    comments: [],
+    findings: Object.fromEntries(Object.entries(session.findings).filter(([id]) => !findings.includes(id))),
+    comments: commentIds ? session.comments.filter((c) => !commentIds.includes(c.id)) : [],
     threads: retry,
     verdict: null,
     published,

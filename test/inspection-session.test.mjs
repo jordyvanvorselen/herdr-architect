@@ -4,7 +4,7 @@ import {
   emptyInspectionSession, parseInspectionSession, bumpRound, baseRound, findingDecision, keepFinding, dismissFinding, editFinding,
   resetFinding, groupFindings, upsertComment, placeComment, toggleSeen, isSeen, chooseVerdict, defaultVerdict, reviewVerdict,
   threadDecision, followUp, acceptThread, letGo, clearThread, setResolve, inspectionCounts, publishState, pruneInspectionDraft,
-  recordPublish, emptySession,
+  recordPublish, emptySession, sessionKind, parseSession as parsePlanSession,
 } from "../mods/architect/core/session.js";
 import { parseInspection } from "../mods/architect/core/inspection.js";
 import { fixture } from "./helpers.mjs";
@@ -31,8 +31,8 @@ describe("findings", () => {
 
   test("editing a finding keeps it with the person's text; clearing the edit goes back to the agent's text, still kept", () => {
     const edited = editFinding(fresh, "F1", "  Please keep failed changes in a dead-letter store. ");
-    assert.deepEqual(findingDecision(edited, F1), { state: "kept", text: "Please keep failed changes in a dead-letter store.", edited: true });
-    assert.deepEqual(findingDecision(editFinding(edited, "F1", ""), F1), { state: "kept", text: F1.body, edited: false });
+    assert.deepEqual(findingDecision(edited, F1), { state: "kept", text: "Please keep failed changes in a dead-letter store.", edited: true, byAgent: false });
+    assert.deepEqual(findingDecision(editFinding(edited, "F1", ""), F1), { state: "kept", text: F1.body, edited: false, byAgent: false });
   });
 
   test("groups: unsure first because it asks for judgement, then real ones; not-real ones collapse into their own group", () => {
@@ -122,16 +122,36 @@ describe("round 2 threads", () => {
 });
 
 describe("publish state", () => {
-  test("round 1 counts mine, AI kept and dismissed, and the button counts the comments", () => {
+  test("round 1 counts mine, AI kept and not real, and the button counts the comments", () => {
     let s = upsertComment(fresh, { id: "c1", target: "alarm", text: "Belongs in element" });
     s = keepFinding(s, "F1");
     const st = publishState(round1, s);
-    assert.equal(st.summary, "1 mine · 1 AI kept · 1 dismissed");
+    assert.equal(st.summary, "1 mine · 1 AI kept · 1 not real");
     assert.deepEqual([st.enabled, st.label, st.verdict], [true, "Publish review · 2 comments", "comment"]);
   });
 
   test("an empty Comment review is not offered", () => {
-    assert.deepEqual([publishState(round1, fresh).enabled, publishState(round1, fresh).summary], [false, "1 dismissed"]);
+    assert.deepEqual([publishState(round1, fresh).enabled, publishState(round1, fresh).summary], [false, "1 not real"]);
+  });
+
+  test("U6: only the person's own dismissals count as dismissed; the agent's \"not real\" ones are counted as not real", () => {
+    assert.deepEqual([inspectionCounts(round1, fresh).dismissed, inspectionCounts(round1, fresh).notReal], [0, 1], "before the person acts nothing is dismissed by them");
+    const s = dismissFinding(dismissFinding(fresh, "F1"), "F2");
+    assert.deepEqual([inspectionCounts(round1, s).dismissed, inspectionCounts(round1, s).notReal], [2, 0], "dismissing the agent's not-real finding makes it the person's decision");
+    assert.equal(publishState(round1, dismissFinding(fresh, "F1")).summary, "1 dismissed · 1 not real");
+  });
+
+  test("U1: after a round is published there is nothing \"to decide\", and the person's dismissals stay dismissed", () => {
+    const s = recordPublish(dismissFinding(keepFinding(fresh, "F1"), "F3"), { hash: "h1", verdict: "comment", findings: ["F1"], comments: 1, at: 5 });
+    assert.equal(findingDecision(s, round1.findings.find((f) => f.id === "F3")).state, "dismissed", "a dismissed finding must not come back as undecided after publishing");
+    assert.equal(findingDecision(s, F1).state, "published");
+    assert.equal(publishState(round1, s).toDecide, 0, "the calm published state does not nag");
+    assert.equal(publishState(round1, fresh).toDecide, 2, "before publishing the undecided findings are counted");
+  });
+
+  test("a leftover marker of an earlier publish keeps the button on to record it, even when nothing new is drafted", () => {
+    const s = recordPublish(keepFinding(fresh, "F1"), { hash: "h1", verdict: "comment", findings: ["F1"], comments: 1, at: 5 });
+    assert.deepEqual([publishState(round1, s, { leftover: true }).enabled, publishState(round1, s, { leftover: true }).label], [true, "Record the last publish"]);
   });
 
   test("round 2 counts follow-ups, threads to resolve and open ones, and names the round and verdict", () => {
@@ -168,12 +188,23 @@ describe("rounds", () => {
     let s = followUp(chooseVerdict(upsertComment(fresh, { id: "c", target: "x", text: "y" }), "approve"), "C1", "z");
     s = recordPublish(s, { hash: "h", verdict: "approve", comments: 1, replies: 1, resolved: 0, url: "https://github.com/o/r/pull/412#pullrequestreview-1", at: 9 });
     assert.deepEqual([s.comments, s.threads, s.verdict, s.findings], [[], {}, null, {}]);
+    const during = recordPublish(upsertComment(upsertComment(fresh, { id: "a", target: "x", text: "posted" }), { id: "b", target: "x", text: "written while publishing" }), { hash: "h", verdict: "comment", commentIds: ["a"] });
+    assert.deepEqual(during.comments.map((c) => c.id), ["b"], "a comment written while the publish ran stays in the draft");
     assert.deepEqual(s.published, { round: 1, hash: "h", at: 9, verdict: "approve", findings: [], comments: 1, replies: 1, resolved: 0, url: "https://github.com/o/r/pull/412#pullrequestreview-1" });
     assert.equal(s.history.length, 1);
   });
 });
 
 describe("state.json", () => {
+  test("S7: a plan's session is never read as an inspection's, and an inspection's never as a plan's", () => {
+    const planState = JSON.stringify({ version: 3, chosen: { D1: 0 }, comments: [{ id: "p1", target: "V1", text: "plan comment" }], sent: null, history: [] });
+    assert.deepEqual(parseInspectionSession(planState), fresh, "the Inspection tab must not pick up a plan's comments as its own");
+    const inspectionState = JSON.stringify({ ...fresh, comments: [{ id: "c1", target: {}, text: "inspection comment" }] });
+    assert.deepEqual(parsePlanSession(inspectionState), emptySession(), "the Plan tab must not pick up an inspection's draft either");
+    assert.equal(sessionKind(JSON.parse(planState)), "plan");
+    assert.equal(sessionKind(JSON.parse(inspectionState)), "inspection");
+  });
+
   test("unreadable state starts a fresh draft instead of breaking the tab", () => {
     assert.deepEqual(parseInspectionSession("{oops"), fresh);
     assert.deepEqual(parseInspectionSession(""), fresh);

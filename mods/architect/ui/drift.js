@@ -31,8 +31,9 @@ export function driftRows(tab, t, b, view) {
   const others = tab.inspection.findings.filter((f) => !f.drift);
   if (others.length) {
     const c = tab.column();
-    const open = c.review.filter((x) => x.decision.state === "open").length;
-    b.add(elsewhere(t, "to-findings", `Other findings (${others.length})`, open ? `${open} to decide` : "All decided", "Show", (_e, cx) => {
+    const open = c.published ? 0 : c.review.filter((x) => x.decision.state === "open").length;
+    const status = open ? `${open} to decide` : c.published ? "Published this round" : "All decided";
+    b.add(elsewhere(t, "to-findings", `Other findings (${others.length})`, status, "Show", (_e, cx) => {
       const next = c.review.find((x) => x.decision.state === "open") ?? c.review[0] ?? c.notReal[0];
       if (next) tab.selectFinding(next.finding.id, cx);
     }));

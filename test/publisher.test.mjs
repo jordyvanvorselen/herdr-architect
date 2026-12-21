@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { runProgram, outcomeOfError, publishFiles, confirmWith, PublishGate } from "../mods/architect/ui/publisher.js";
-import { preparePublish, startPublish } from "../mods/architect/core/publish.js";
+import { runProgram, outcomeOfError, publishFiles, confirmWith, stillAsConfirmed, PublishGate } from "../mods/architect/ui/publisher.js";
+import { preparePublish, startPublish, foldText } from "../mods/architect/core/publish.js";
 import { parseInspection } from "../mods/architect/core/inspection.js";
 import { parseDiff } from "../mods/architect/core/diffmap.js";
 import { emptyInspectionSession, keepFinding, upsertComment } from "../mods/architect/core/session.js";
@@ -111,5 +111,54 @@ describe("publishing twice", () => {
     assert.equal(gate.begin("a"), false, "a confirm is used once, even after its run ended");
     assert.equal(gate.begin("b"), true);
     assert.equal(gate.begin(null), false);
+  });
+});
+
+describe("what is posted is what the confirm showed", () => {
+  test("S3: Publish goes ahead only while a fresh confirm has the fingerprint the person saw", () => {
+    const base = { inspection, diff, session, facts: null };
+    const choices = { verdict: "comment", summary: "Thanks!", resolves: {} };
+    const seen = confirmWith(base, choices).model.fingerprint;
+    assert.equal(stillAsConfirmed(base, choices, seen), true);
+    const changed = { ...base, session: upsertComment(session, { id: "c1", target: { view: "V1", object: "alarm" }, text: "Rewritten while the confirm was open." }) };
+    assert.equal(stillAsConfirmed(changed, choices, seen), false, "a comment changed in the file or a popup since the confirm was drawn");
+    assert.equal(stillAsConfirmed(base, { ...choices, summary: "Other" }, seen), false, "the summary is part of what is posted");
+    assert.equal(stillAsConfirmed(base, choices, null), false, "no fingerprint, no publish");
+  });
+
+  test("S4: the executor saves the draft before it removes the in-progress marker", async () => {
+    const w = world();
+    const order = [];
+    w.io.saveSession = async () => { order.push("session"); };
+    const remove = w.io.removeFile;
+    w.io.removeFile = async (path) => { if (path.endsWith(".publishing")) order.push("marker"); return remove(path); };
+    const facts = (await prepared(w)).facts;
+    const confirm = confirmWith({ inspection, diff, session, facts }).model;
+    const run = await runProgram(startPublish({ confirm, facts, inspection, files: publishFiles(".architect/inspect-412.md"), ghDir: "/gh" }), w.io);
+    assert.equal(run.result.status, "published");
+    assert.deepEqual(order, ["session", "marker"]);
+  });
+
+  test("S4: a draft that can't be saved keeps the marker, so the next Publish records the review instead of posting it again", async () => {
+    const w = world();
+    w.io.saveSession = async () => { throw new Error("disk full"); };
+    const facts = (await prepared(w)).facts;
+    const confirm = confirmWith({ inspection, diff, session, facts }).model;
+    const run = await runProgram(startPublish({ confirm, facts, inspection, files: publishFiles(".architect/inspect-412.md"), ghDir: "/gh" }), w.io);
+    assert.equal(run.result.status, "published");
+    assert.ok(w.files.has(".architect/inspect-412.publishing"));
+    assert.match(run.result.toast.message, /The review is on GitHub, but couldn't save the tab's draft \(disk full\)/);
+  });
+});
+
+describe("long texts in the confirm", () => {
+  test("S2: a short text shows whole; a long one folds to its start and says how much is hidden", () => {
+    assert.deepEqual(foldText("One line.\nTwo lines."), { lines: ["One line.", "Two lines."], more: null });
+    const long = Array.from({ length: 20 }, (_, i) => `Line ${i + 1}`).join("\n");
+    assert.deepEqual(foldText(long), { lines: long.split("\n").slice(0, 8), more: "12 more lines" });
+    const wall = "x".repeat(2000);
+    const folded = foldText(wall);
+    assert.equal(folded.lines.length, 1);
+    assert.match(folded.more, /^\d+ more characters$/, "one very long line still says how much is hidden");
   });
 });

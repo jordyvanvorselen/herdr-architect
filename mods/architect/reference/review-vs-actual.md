@@ -95,7 +95,8 @@ still open, and each card keeps its own.
 
 Title: the count, as a claim. "3 of 5 comments are settled", "Two of five
 comments are settled; the rename and the Channel type are not". This is `V1`
-in round 2: it is what the person came back for.
+in round 2: it is what the person came back for. The other views move down;
+the tab pairs them with round 1's by kind and title, not by position.
 
 ## Template
 

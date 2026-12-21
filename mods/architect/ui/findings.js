@@ -98,7 +98,7 @@ function mineRows(tab, t, b) {
 }
 
 function findingsStatus(t, col) {
-  if (!col.total) return div();
+  if (!col.total || (col.published && !col.toDecide && !col.handled)) return div();
   if (col.handled) return h_flex().gap(5).items_center().pb(10).child(icon("check", t.ansi2, 12)).child(div().text_size(11).text_color(t.muted).child("All decided"));
   return div().pb(10).text_size(11).text_color(t.dim).child(`${col.undecided} to decide`);
 }

@@ -11,7 +11,7 @@ export const CONTEXT_QUERY = `query Context($owner: String!, $repo: String!, $nu
     pullRequest(number: $number) {
       id number url state isDraft headRefOid baseRefOid viewerDidAuthor
       author { login }
-      reviews(states: [PENDING], first: 1) { nodes { id createdAt } }
+      reviews(states: [PENDING], first: 1) { nodes { id createdAt comments(first: 100) { totalCount nodes { body path } } } }
     }
   }
 }`;
@@ -181,7 +181,7 @@ export function readRepo(read) {
 
 /**
  * The facts the confirm needs, from CONTEXT_QUERY: {viewer, pr: {id, number, url, state, isDraft, headRefOid, baseRefOid,
- * viewerDidAuthor, author}, pending: {id, createdAt}|null}. Null when the PR is not there.
+ * viewerDidAuthor, author}, pending: {id, createdAt, comments: [{body, path}], commentCount}|null}. Null when the PR is not there.
  */
 export function readContext(read) {
   const pr = read.data?.repository?.pullRequest;
@@ -192,8 +192,14 @@ export function readContext(read) {
       id: pr.id, number: pr.number, url: pr.url ?? null, state: pr.state ?? "OPEN", isDraft: !!pr.isDraft,
       headRefOid: pr.headRefOid ?? null, baseRefOid: pr.baseRefOid ?? null, viewerDidAuthor: !!pr.viewerDidAuthor, author: pr.author?.login ?? null,
     },
-    pending: pr.reviews?.nodes?.[0] ? { id: pr.reviews.nodes[0].id, createdAt: pr.reviews.nodes[0].createdAt ?? null } : null,
+    pending: pr.reviews?.nodes?.[0] ? readPending(pr.reviews.nodes[0]) : null,
   };
+}
+
+function readPending(r) {
+  const nodes = r.comments?.nodes;
+  const comments = Array.isArray(nodes) ? nodes.map((c) => ({ body: c?.body ?? "", path: c?.path ?? null })) : null;
+  return { id: r.id, createdAt: r.createdAt ?? null, comments, commentCount: r.comments?.totalCount ?? comments?.length ?? null };
 }
 
 function readComment(c) {
@@ -311,6 +317,8 @@ const FAILURES = Object.freeze({
   "nowhere": (ctx) => ({ title: "A comment has nowhere to land", message: `${ctx.comment ?? "A comment"} names no file this PR changes. Pick a file in the comment popup.` }),
   "needs-summary": () => ({ title: "Say what to change", message: "Request changes needs a comment or a summary line saying what to change. Add one, or choose Comment." }),
   "already-published": (ctx) => ({ title: "Your last publish did go out", message: `The review architect started earlier on ${prName(ctx)} was posted, but Herdr closed before it was recorded. Publishing again would post the same comments twice. Record it to bring the tab up to date.`, url: ctx.url ?? null }),
+  "marker-failed": (ctx) => ({ title: "Couldn't start publishing safely", message: `Architect couldn't write ${ctx.path ?? "its in-progress note"}${ctx.detail ? ` (${ctx.detail})` : ""}, which lets it recover if Herdr closes mid-publish. The review was taken back; nothing was posted. Check that the .architect folder can be written, then press Publish again.` }),
+  "inspection-changed": () => ({ title: "The inspection changed", message: "The inspection changed while this was open. Review it again." }),
   "rollback-failed": (ctx) => ({ title: "Publishing failed", message: `${ctx.cause ?? "Something failed."} An unsubmitted review is left on GitHub; only you can see it, and the next publish removes it.` }),
   "submit-unknown": (ctx) => ({ title: "Not sure the review went out", message: `GitHub didn't confirm the review and couldn't be asked again. Open ${prName(ctx)} on GitHub to look; pressing Publish again cleans up if it didn't go out.`, url: ctx.url ?? null }),
   github: (ctx) => ({ title: "GitHub refused", message: `${ctx.detail ? ctx.detail.replace(/\.?$/, ".") : "GitHub returned an error."} Nothing was posted; press Publish again, or check ${prName(ctx)} on GitHub.`, url: ctx.url ?? null }),

@@ -90,7 +90,7 @@ alarm: alarm {
 ### C1: (round 2 only, see "Review vs actual")
 ``````
 
-- The title is `# PR #<n>: <title>`; that title, or Findings/Published without Steps, is what makes a file an inspection.
+- The title is `# PR #<n>: <title>`; that title, or Findings/Published, is what makes a file an inspection, unless it has a plan's own sections (Steps or Decisions): those always make it a plan, so a plan titled after its PR stays a plan.
 - The header line carries `commit <sha>`: the full head sha the inspection was written for. Comments are posted on that commit.
 - `Views` is required. `Findings` is optional (a PR can be clean). `Published` appears from round 2. Section order is fixed.
 - Views follow the plan rules: one d2 block, a kind and a title that states a claim, classes only, no colours.
@@ -115,7 +115,7 @@ Every published comment lands somewhere in the diff, so every comment has a thre
 
 The agent proposes the placement in the anchor. The person sees it in the comment popup and again in the publish confirm, and can pick another file of the module in the popup.
 
-Placement is resolved offline against the stored diff before anything is sent. Commentable lines are those inside a hunk: added and context lines on the right side, removed lines on the left. A comment without its own anchor takes its object's anchor, else the object's first changed file, else the PR's first file, so it is never dropped. A line outside the diff, a binary file, or a symbol whose declaration is not in the diff goes file-level, and a symbol comment then starts with "About `symbol`:" unless the text names it.
+Placement is resolved offline against the stored diff before anything is sent. Commentable lines are those inside a hunk: added and context lines on the right side, removed lines on the left. A comment without its own anchor takes its object's anchor, else the object's first changed file, else the PR's first file, so it is never dropped. A line outside the diff, a binary file, or a symbol whose declaration is not in the diff goes file-level. An AI finding about such a symbol then starts with "About `symbol`:" unless its text names it. The person's own comment is never changed: the comment popup and the confirm say "Lands on the file: the declaration of X is not in the diff" instead.
 
 ## The Inspection tab
 
@@ -134,7 +134,7 @@ The same three columns and footer as the Plan tab.
 │                 │  ┌ notify ──▼───────────┐        │  element, not alarm"       │
 │                 │  │ MomentHandler  (new) │        │ file StatusMoment: naming  │
 ├─────────────────┴──────────────────────────────────┴───────────────────────────┤
-│ 3 mine · 2 AI kept · 4 dismissed            [Publish review · 5 comments ▾]    │
+│ 3 mine · 2 AI kept · 1 dismissed · 3 not real  [Publish review · 5 comments ▾] │
 └────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -151,7 +151,7 @@ A finding card shows the three triage fields, its title, its anchor and three ac
 - **Edit**: change the text, then keep.
 - **Dismiss**: it will not be published.
 
-Nothing is published unless kept. Findings triaged `no` start dismissed and collapse into one counted group, so the person can spot-check them. `unsure` findings sort first: they ask for the person's judgement.
+Nothing is published unless kept. Findings triaged `no` start dismissed and collapse into one counted group, so the person can spot-check them; the footer counts them as "not real" and keeps "dismissed" for the person's own dismissals. `unsure` findings sort first: they ask for the person's judgement. Decisions survive publishing: after a round is published, dismissed findings stay dismissed, there is no "to decide" pill, and keep or dismiss do nothing on a finding already published.
 
 ### The person's comments
 
@@ -288,13 +288,14 @@ A card puts three things side by side: what was asked, what the author replied, 
 | Fixed as stated | Pre-ticked to resolve. The person can untick it in the confirm |
 
 - The tab resolves only threads this person started, only when they decided the matter is settled, and only where GitHub allows it (`viewerCanResolve`: GitHub lets the PR author and people with write access resolve, not every reviewer). Other rows in the confirm are disabled with the reason. Threads started by others are never touched.
+- When round 2 opens, the tab reads the threads once, quietly and read-only, so each card says from the start why its thread can't be resolved. Without `gh`, offline or signed out nothing is shown; the first Publish press then says what is wrong.
 - New code since round 1 is outlined with the existing "since" tags and gets findings like in round 1.
 
 ## Publishing
 
 One press on **Publish review** reads the PR (read-only `gh` calls), opens a confirm, and then posts a submitted GitHub review.
 
-REST can't put file-level comments in a review, so publishing uses GraphQL: create a pending review on the inspected commit, add every comment with `addPullRequestReviewThread` (`subjectType` FILE or LINE) and every round-2 reply with `addPullRequestReviewThreadReply`, then submit with the verdict. A pending review is visible only to its author. As soon as the pending review exists, the tab stores its id and the planned comments in `.architect/inspect-<pr>.publishing`, so the next publish can clean up after a crash, or record a review that did go out without posting it twice. A pending review the person made on github.com is never touched: publishing stops and says so. Resolves run after the submit succeeded, so a failed publish never leaves threads resolved.
+REST can't put file-level comments in a review, so publishing uses GraphQL: create a pending review on the inspected commit, add every comment with `addPullRequestReviewThread` (`subjectType` FILE or LINE) and every round-2 reply with `addPullRequestReviewThreadReply`, then submit with the verdict. A pending review is visible only to its author. As soon as the pending review exists, the tab stores its id and the planned comments in `.architect/inspect-<pr>.publishing`, so the next publish can clean up after a crash, or record a review that did go out without posting it twice. If that marker can't be written, the pending review is deleted and nothing is posted. The marker is removed last, only after the published record and the tab's draft are saved; when either save fails, the toast says the review is on GitHub and what wasn't saved, and the next Publish records it ("Record the last publish"). Comments the published record already holds for the current round are never posted again. A pending review the person made on github.com is never touched: publishing stops and says so. Architect's own leftover pending review is deleted only when every comment on it is one the marker recorded; a comment the person added there on github.com blocks with the same message. After a start that timed out or failed, a pending review is adopted (timeout) or deleted (other failure) only when it is empty and was created after this publish started. Resolves run after the submit succeeded, so a failed publish never leaves threads resolved.
 
 ```
 ┌ Publish review on PR #412 ────────────────────────────────┐
@@ -311,7 +312,8 @@ REST can't put file-level comments in a review, so publishing uses GraphQL: crea
 └───────────────────────────────────────────────────────────┘
 ```
 
-- The confirm lists every comment with its text and where it lands, and in round 2 the replies and the threads that will be resolved.
+- The confirm lists every comment and reply with its full text, exactly as posted, and where it lands, and in round 2 the threads that will be resolved. A long text folds to its first lines with "Show all · 12 more lines". Publish is `⌘↵` or the button; Enter in the summary line does nothing.
+- **What is posted is what the confirm showed.** The confirm sends a fingerprint of its comments, replies, resolves, verdict and summary; the tab compares it with a fresh confirm and, on any difference, posts nothing, says "The inspection changed while this was open. Review it again." and opens the updated confirm.
 - **Verdict default**: Comment. In round 2 it defaults to Approve when every published comment is settled (fixed as stated and still ticked, accepted or let go), no new finding was kept and the person wrote no new comment. Once a round is published the default is Comment again.
 - **Own PR**: GitHub doesn't let the author approve; the confirm offers Comment only.
 - **Round 2 with nothing to say** (no replies, no new comments, verdict Comment) posts no review, only the resolves.
@@ -350,7 +352,7 @@ The diff checks need the PR's diff. The agent stores it as `.architect/inspect-<
 - The PR's diff: `<worktree>/.architect/inspect-<pr>.diff`, written by the agent.
 - What was published: `<worktree>/.architect/inspect-<pr>.published.md`, cumulative over rounds. `inspect-<pr>.publishing` exists only while a publish runs or after one crashed.
 - Project preferences: `<worktree>/.architect/AGENTS.local.md`. Never written by us.
-- Mod state: `~/.config/herdr-app/data/architect/<key>/` as for plans, where the key is a hash of the inspection path. `state.json` adds: kept, edited and dismissed findings, chosen placements, seen modules, the verdict choice, round, thread decisions, and what was published. `snapshots/round<n>.md` holds each published round for the "since round" marks; `gh/` holds GraphQL request bodies only while a call runs (`exec` has no stdin).
+- Mod state: `~/.config/herdr-app/data/architect/<key>/` as for plans, where the key is a hash of the inspection path. The draft lives in `inspection.json` (never the plan's `state.json`; a draft an earlier build kept in `state.json` is picked up once): kept, edited and dismissed findings, chosen placements, seen modules, the verdict choice, round, thread decisions, and what was published. `snapshots/round<n>.md` holds each published round for the "since round" marks; `gh/` holds GraphQL request bodies only while a call runs (`exec` has no stdin).
 
 ## Reuse
 

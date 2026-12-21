@@ -1,5 +1,5 @@
 // Runs the publish step machine of core/publish.js against the real world. The world comes in as `io`
-// ({exec, writeFile, removeFile}), so the whole run is testable under node --test with a fake gh.
+// ({exec, writeFile, removeFile, saveSession}), so the whole run is testable under node --test with a fake gh.
 import { nextStep, advance, confirmModel } from "../core/publish.js";
 import { setResolve } from "../core/session.js";
 import { publishingPath } from "../core/published-record.js";
@@ -35,6 +35,7 @@ async function perform(step, io) {
   try {
     if (step.kind === "write") await io.writeFile(step.path, step.text);
     else if (step.kind === "remove") await io.removeFile(step.path);
+    else if (step.kind === "session") await io.saveSession?.(step.outcome);
     else return { error: `unknown step kind ${step.kind}` };
     return { ok: true };
   } catch (e) {
@@ -66,6 +67,14 @@ export function confirmWith(base, { verdict = null, summary = "", resolves = {} 
   let session = verdict ? { ...base.session, verdict } : base.session;
   for (const [id, on] of Object.entries(resolves)) session = setResolve(session, id, on);
   return { session, model: confirmModel({ ...base, session, summary }) };
+}
+
+/**
+ * Whether the confirm the person saw (its fingerprint) is still what would be posted now, with their choices applied.
+ * Publishing goes ahead only then.
+ */
+export function stillAsConfirmed(base, choices, fingerprint) {
+  return !!fingerprint && confirmWith(base, choices).model.fingerprint === fingerprint;
 }
 
 /**

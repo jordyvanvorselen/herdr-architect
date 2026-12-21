@@ -85,8 +85,7 @@ export function driftColumn(inspection, session, view, { object = null, labels =
   const items = [];
   for (const v of view?.verdicts ?? []) {
     if (!v.verdict) continue;
-    const id = canonicalObjectId(v.objectId);
-    const finding = findings.find((f) => !used.has(f.id) && f.object && canonicalObjectId(f.object) === id) ?? null;
+    const finding = matchingFinding(findings.filter((f) => !used.has(f.id)), v);
     if (finding) used.add(finding.id);
     items.push(item(session, { objectId: v.objectId, label: labelOf(v.objectId), verdict: v, finding }));
   }
@@ -104,6 +103,28 @@ export function driftColumn(inspection, session, view, { object = null, labels =
     undecided: items.filter((x) => x.decision?.state === "open").length,
     total: items.length,
   };
+}
+
+function words(text) {
+  return new Set(String(text ?? "").toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
+}
+
+/**
+ * The drift finding a verdict line is about: one on the same object, preferring the one whose verdict is the same and
+ * whose note shares the most words with the verdict's, so two findings on one object each land on their own verdict.
+ */
+export function matchingFinding(findings, verdict) {
+  const id = canonicalObjectId(verdict.objectId);
+  const note = words(verdict.note);
+  let best = null, bestScore = -1;
+  for (const f of findings) {
+    if (!f.object || canonicalObjectId(f.object) !== id) continue;
+    const theirs = words(f.verdict?.note);
+    const shared = [...note].filter((w) => theirs.has(w)).length;
+    const score = (f.verdict?.verdict === verdict.verdict ? 1000 : 0) + shared;
+    if (score > bestScore) { best = f; bestScore = score; }
+  }
+  return best;
 }
 
 function item(session, { objectId, label, verdict, finding }) {

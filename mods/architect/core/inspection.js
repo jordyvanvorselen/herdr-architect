@@ -242,14 +242,16 @@ export function parseInspection(text) {
 }
 
 /**
- * "inspection" when the text is an inspection (its title is "# PR #<n>…" or it has Findings or Published and no Steps),
- * else "plan". The CLI and the tab choose the parser with it.
+ * "inspection" when the text is an inspection, else "plan". A plan's own sections (Steps, Decisions) always make it a plan;
+ * otherwise a title "# PR #<n>…", or a Findings or Published section, makes it an inspection. The CLI and the tab choose the
+ * parser with it.
  */
 export function documentType(text) {
   const { title, sections } = splitDocument(text, (name) => name.trim().toLowerCase());
-  if (title && /^PR\s*#\d+/i.test(title.trim())) return "inspection";
   const names = new Set(sections.map((s) => s.canonical));
-  if ((names.has("findings") || names.has("published")) && !names.has("steps")) return "inspection";
+  if (names.has("steps") || names.has("decisions")) return "plan";
+  if (title && /^PR\s*#\d+/i.test(title.trim())) return "inspection";
+  if (names.has("findings") || names.has("published")) return "inspection";
   return "plan";
 }
 

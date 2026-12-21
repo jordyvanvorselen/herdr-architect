@@ -67,7 +67,58 @@ add `"others":["C4"]` to the props to have the fake gh say someone else started 
 | I20 | Press n, then f; type a reply, ⌘↵ | The card shows "Your follow-up"; footer "1 follow-up · …"; reopening (f or the button) edits it, Remove withdraws it |
 | I21 | On a disputed card press a (or click Let it go); on a fixed-differently card click Accept | Pressed state; "Resolve the thread when you publish" ticked under it; footer counts the threads to resolve; a second press undoes it |
 | I22 | Open Fixed as stated, untick "Resolve the thread…" | Footer count drops by one; Approve stops being the default |
-| I23 | Press Publish | The confirm lists the reply and the threads to resolve; C4 (others) is unticked and disabled with "Started by …"; the C4 card in the column now says it can't be resolved here, and the footer stops counting it |
+| I23 | Before pressing anything, let C4 go; then press Publish | The C4 card already says why it can't be resolved here (threads are read quietly when round 2 opens) and the footer doesn't count it; the confirm lists the reply and the threads to resolve, C4 unticked and disabled with "Started by …". With gh missing or offline the cards show no reasons until the first Publish press, which says what is wrong |
 | I24 | Publish in the dialog | Toast and strip; the column's top card reads "Round 2 published" with View on GitHub and "What's next"; sent follow-ups read "Follow-up sent", resolved threads "Resolved on GitHub"; the button reads "Round 2 published" |
 | I25 | Round transition: publish round 1 on `inspect-small`, then copy `inspect-round2/inspect-412.md` and `.diff` over it | Without touching the tab: strip "Round 2 is here", the tab lands on Review vs actual, rail dots on both views, no selection or kept finding from round 1 left, the publish button reads "Publish round 2 · …" |
 | I26 | With the confirm or a popup open, close the tab | The dialog or popup closes with it |
+| I27 | Before touching any finding, read the footer of `inspect-rate-limiter` | "… · 1 not real", never "1 dismissed"; dismissing a finding yourself adds "1 dismissed" |
+| I28 | Comment on a symbol whose declaration is not in the diff (pick a symbol anchor outside the hunks) | Popup and confirm say "Lands on the file: the declaration of X is not in the diff"; the confirm shows your text word for word, without "About …" |
+| I29 | Write a comment of 20 lines, press Publish | The confirm shows its first lines and "Show all · 12 more lines"; one click shows the rest, "Show less" folds it |
+| I30 | In the confirm, type in the summary and press Enter | Nothing is published; ⌘↵ (also shown on the button) publishes |
+| I31 | Open the confirm, then edit the inspection file (or a comment) so a posted text changes, then press Publish | Nothing is posted; strip "The inspection changed while this was open. Review it again."; the confirm opens again with the new text |
+| I32 | Dismiss one finding, publish | After publishing: the dismissed finding stays dismissed, no "to decide" pill, y/x do nothing on a published finding |
+| I33 | Covered by `test/publish.test.mjs` and `test/publisher.test.mjs` ("S4"); on a real PR see "Before the first real publish" | When the record or the draft can't be saved after a post, the toast says the review is on GitHub and what wasn't saved; Publish then reads "Record the last publish" and records it without posting again |
+
+# Before the first real publish (about an hour, needs a person)
+
+**This must pass before you rely on Publish for real reviews.** The tests above use the fake gh; this one runs the real
+GitHub calls (`docs/internal/SPIKE-INSPECT.md`, M1–M12) against a throwaway repository and PR. Record GitHub's exact
+messages where a row asks for them. When you are done, delete the scratch repository.
+
+Setup (10 min), in a folder outside this repository:
+
+1. `gh repo create architect-scratch --private --clone`, then `cd architect-scratch`. Add and push to `main`: a source file
+   of about 60 lines (`app.js`), a second one (`util.js`), one to delete (`old.js`), one to rename (`name.js`) and a small PNG.
+2. `git switch -c change`: change a few lines in the middle of `app.js` and `util.js`, `git rm old.js`, `git mv name.js renamed.js`
+   with a one-line edit, replace the PNG. Push and `gh pr create --fill`. This is PR A, your own PR.
+3. A second GitHub account (or a colleague) for the rows marked **2nd**: invite it with read access
+   (`gh api -X PUT repos/<you>/architect-scratch/collaborators/<login> -f permission=read`, accept the invite as that account).
+   As that account, open PR B on a branch of its own with a similar change, and leave one line comment on PR A from github.com.
+4. Open the scratch repository as a Herdr space. Start Herdr from the Dock, not from a terminal, so the mod sees the GUI `PATH`
+   and the keychain login (M10).
+5. An inspection for the PR: run `/inspect <n>` in an agent in that space. Or copy `mods/architect/examples/inspect-rate-limiter/inspect-214.md`
+   to `.architect/inspect-<n>.md` and fix it by hand: the title `# PR #<n>: …`, the header's `commit` (`gh pr view <n> --json headRefOid -q .headRefOid`),
+   the stored diff (`gh pr diff <n> > .architect/inspect-<n>.diff`) and the anchors, so they name files of this PR. `architect check --inspect <n>`
+   must be clean; then `architect open --inspect <n>`. No `simulate` prop: this tab talks to GitHub.
+
+Before each Publish, read the confirm: every comment shows its full text, its path and where it lands, not a shortened line.
+
+| # | Do | Expect |
+|---|---|---|
+| M1 | PR A, round 1: keep one finding on a changed line, write one comment on a module and land it on `util.js` as a file comment. Verdict Comment, empty summary. Publish | The confirm shows both comments in full. On github.com: one review by you, two threads; the file comment sits at the file header of `util.js`, the line comment on its line. `.architect/inspect-<n>.published.md` lists both with thread ids. No `.publishing` file left |
+| M2 | Edit the inspection: point a finding's anchor at a line of `app.js` outside every hunk. Keep it, Publish | The tab says "A comment's line is not in the diff" (record GitHub's own message too). On github.com nothing new appears; Files changed shows no "Pending" badge, so no pending review is left |
+| M3 | Quit Herdr (⌘Q) right after pressing Publish in the confirm, while the strip shows progress. Look at `.architect/inspect-<n>.publishing` | The file is there. Reopen Herdr and press Publish. Either the confirm says "Your last publish did go out" with **Record it** (the review was submitted before the quit; on github.com it shows once; Record it posts nothing and brings the tab and `published.md` up to date), or it warns "An unfinished publish from earlier is removed first. Only you could see it." (the pending review is deleted, then the new review goes out once). Never two copies of the same comments. Repeat until you have seen both, or fail step 2 with a bad path to force the second |
+| M3b | Make Architect's own pending review stay behind (quit as in M3, before submit), then on github.com add a comment of your own to that pending review. Reopen and press Publish | Architect does not delete it: the confirm shows "You have an unsubmitted review on GitHub" and Publish stays off. Your hand-added comment is still in the pending review on github.com. Submit or discard it there; Publish then works |
+| M4 | On github.com start a review on PR A by hand (add a line comment with "Start a review", don't submit). Press Publish in the tab | "You have an unsubmitted review on GitHub … Architect leaves it alone." Nothing posted; your pending review on github.com is untouched. Discard it there afterwards |
+| M5 | After M1, compare the thread ids in `published.md` with `gh api graphql` (the read-only query in SPIKE-INSPECT.md) | Same ids, so round 2 can reply and resolve |
+| M6 | Push a commit to PR A that fixes one comment, reply on github.com as the author. Run `/inspect <n>` again (round 2). Write a follow-up on one card, leave "Resolve the thread…" pre-ticked on the fixed one, Publish | The follow-up appears inside its thread on github.com, not as a loose comment; the ticked thread shows Resolved. The 2nd account's thread is listed as "Started by …", unticked and disabled (**2nd**) |
+| M7 | PR A (your own): choose Approve, Publish; then Request changes, Publish | Both refused with "Not on your own pull request" (record GitHub's messages); Comment works |
+| M8 | **2nd**: `gh auth switch` to the read-only account, inspect PR A or B from it, publish a comment, then in round 2 try to resolve that thread | The thread reads `viewerCanResolve: false`; the tab disables resolving it and says why. Switch back afterwards |
+| M9 | **2nd** (someone else's PR): on PR B choose Request changes with no comment kept and an empty summary | The confirm asks for a summary line ("Say what to change"). If GitHub accepts an empty body, note that; the confirm must still be right |
+| M10 | Every row runs through Herdr started from the Dock. Then `gh auth logout`, press Publish; `gh auth login` again | All calls work without a terminal. Logged out: red strip "Sign in to GitHub" with `gh auth login` and Try again; after logging in, Try again publishes |
+| M11 | Land one file comment on `old.js` (deleted), one on `renamed.js`, one on the PNG. Publish | Each lands at its file's header on github.com, or the tab names the one GitHub refuses with its message (record which) |
+| M12 | A separate PR C that adds one file of 25,000 lines (`seq 1 25000 > big.txt`) or 400 small files. Run `gh pr diff`, then inspect and publish a line comment on a file GitHub doesn't render | Record what `gh pr diff` returns past the limit and what the tab shows: a clear message, never a silent half diff or a comment on the wrong line |
+| S3 | Open the confirm, then (in an editor or the agent) change the inspection file and save while it is still open. Press Publish in the confirm | Nothing is posted. "The inspection changed while this was open. Review it again." and the confirm reopens with the new content |
+
+Afterwards: `gh repo delete <you>/architect-scratch --yes` (needs `gh auth refresh -s delete_repo` once), and remove the 2nd account's
+collaborator access if it was a real person's account.

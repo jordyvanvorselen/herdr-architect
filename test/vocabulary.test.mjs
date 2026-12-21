@@ -8,6 +8,8 @@ import { themeFileText, themeRoles } from "../mods/architect/core/theme.js";
 import { MOD, locate } from "./helpers.mjs";
 import { INSPECTION_SECTIONS, REAL_ANSWERS, VERDICTS, parseInspection } from "../mods/architect/core/inspection.js";
 import { ANCHOR_LEVELS } from "../mods/architect/core/placement.js";
+import { driftColumn, planReference } from "../mods/architect/core/claims.js";
+import { emptyInspectionSession } from "../mods/architect/core/session.js";
 
 const { d2 } = locate();
 
@@ -83,3 +85,13 @@ for (const dir of examples) {
     assert.equal(run.stdout.trim(), "No problems.", run.stdout + run.stderr);
   });
 }
+
+test("the rate-limiter example names its plan on the Plan vs actual view and shows each drift once, with the finding on the verdict it is about", () => {
+  const ins = parseInspection(readFileSync(join(MOD, "examples/inspect-rate-limiter/inspect-214.md"), "utf8"));
+  const view = ins.views.find((v) => v.verdictKind === "plan");
+  assert.ok(view.plan, "the view carries a \"- plan:\" line, as the guide asks");
+  assert.deepEqual(planReference(ins, view, { now: Date.parse("2026-12-21") }), { title: "Rate limits move to the gateway", version: 2, approved: "12 Dec", steps: [1], stepsText: "step 1 of 3", of: 3 });
+  const col = driftColumn(ins, emptyInspectionSession(), view);
+  const pairs = col.groups.flatMap((g) => g.items.map((x) => [x.objectId, x.finding?.id ?? null]));
+  assert.deepEqual(pairs, [["gateway.limiter", "F3"], ["(gateway.limiter -> counters)[0]", "F2"], ["gateway.overrides", "F5"]], "per path and per log line are two drifts, each shown once");
+});

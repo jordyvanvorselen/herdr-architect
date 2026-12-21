@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import {
+import { matchingFinding,
   driftColumn, planReference, planApproval, verdictTally, publishedColumn, publishedObject, publishedAuthor, commitsSince, shortDate,
 } from "../mods/architect/core/claims.js";
 import { parseInspection, parseHonoured } from "../mods/architect/core/inspection.js";
@@ -152,4 +152,14 @@ describe("the Published column of round 2", () => {
     assert.equal(commitsSince(quiet, { reviews: [{ commit: "aaaaaaa" }] }), "New commits since your review (aaaaaaa → bbbbbbb)");
     assert.equal(commitsSince(quiet, null), null);
   });
+});
+
+test("a verdict line takes the drift finding on its object whose verdict and note match it, so two drifts on one object each keep their own finding", () => {
+  const findings = [
+    { id: "F2", object: "limiter", verdict: { verdict: "built differently", note: "counts per key and full URL path" } },
+    { id: "F3", object: "limiter", verdict: { verdict: "built differently", note: "step 1 says one line per key per minute" } },
+  ];
+  assert.equal(matchingFinding(findings, { objectId: "limiter", verdict: "built differently", note: "logs every request over the limit instead of once per key per minute" }).id, "F3");
+  assert.equal(matchingFinding(findings, { objectId: "limiter", verdict: "built differently", note: "counts per key and URL path" }).id, "F2");
+  assert.equal(matchingFinding(findings, { objectId: "router", verdict: "built differently", note: "x" }), null, "never a finding on another object");
 });

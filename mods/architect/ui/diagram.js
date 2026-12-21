@@ -91,8 +91,10 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
     placed.push({ ...at, ...size });
     overlays.push(outline(box, color, { width: 1.5, fill: 0.06, pad, radius: 9 }).border_dashed(), tag(at, kind, color, t));
   }
+  // Badges and verdict tags wait for the picture they sit on, so they never float over an empty frame.
+  const ready = tab.pictureReady?.(view, pic) ?? true;
   // Verdict tags ("✓", "✗"…) of claim-vs-actual views, placed like change tags.
-  for (const [id, v] of tab.verdictTagsFor?.(view) ?? []) {
+  for (const [id, v] of ready ? tab.verdictTagsFor?.(view) ?? [] : []) {
     const r = byId.get(id);
     if (!r || r.kind === "lifeline") continue;
     const box = regionBox(r, vb, L.image);
@@ -123,7 +125,7 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
   });
 
   // Finding badges: how many findings are still in play on an object, on its top-left corner.
-  for (const [id, b] of tab.objectBadgesFor?.(view) ?? []) {
+  for (const [id, b] of ready ? tab.objectBadgesFor?.(view) ?? [] : []) {
     const r = byId.get(id);
     if (!r) continue;
     const box = regionBox(r, vb, L.image);
