@@ -2,9 +2,9 @@
 
 This takes a few minutes. You end up with three things:
 
-- the **Plan tab**, a mod in the Herdr desktop app
-- the **`architect` command**, which your agent uses to check and open plans
-- the **`architect` skill** for Claude Code, OpenCode, Pi and Hermes, whichever you have
+- the **Plan and Inspection tabs**, a mod in the Herdr desktop app
+- the **`architect` command**, which your agent uses to check and open plans and inspections
+- the **`architect` and `inspect` skills** for Claude Code, OpenCode, Pi and Hermes, whichever you have
 
 ## Before you start
 
@@ -14,12 +14,13 @@ This takes a few minutes. You end up with three things:
 | Node 20 or newer | `node --version` | [nodejs.org](https://nodejs.org) or your package manager |
 | d2 0.11 | `d2 --version` | [d2lang.com](https://d2lang.com/tour/install) or your package manager |
 | librsvg (recommended) | `rsvg-convert --version` | your package manager (`librsvg`, or `librsvg2-bin` on Debian and Ubuntu) |
+| GitHub CLI, signed in (for inspections) | `gh auth status` | [cli.github.com](https://cli.github.com), then `gh auth login` |
 
 It does not matter how the tools were installed. architect looks on the `PATH`, then (in the Plan tab) on the `PATH` of your login shell, which covers version managers such as mise, then in the usual install folders.
 
 Labels use Arial on macOS. Elsewhere fontconfig (`fc-match`) picks an installed sans-serif TrueType font, such as Liberation Sans, DejaVu Sans or Noto Sans. Without one, labels may not fit their boxes.
 
-d2 draws the diagrams. librsvg keeps them sharp when you zoom in, and lets your agent look at its own diagrams as PNG files.
+d2 draws the diagrams. librsvg keeps them sharp when you zoom in, and lets your agent look at its own diagrams as PNG files. The GitHub CLI is only needed to inspect pull requests: the agent reads the PR with it, and the Inspection tab publishes your review with it.
 
 architect was tested with Herdr 0.1.21 and d2 0.11.0.
 
@@ -33,7 +34,7 @@ Ask an agent in a Herdr terminal:
 Add the mod at https://github.com/jordyvanvorselen/herdr-architect, run its setup, and install its skill where you load your skills from
 ```
 
-It reads [RECIPE.md](../RECIPE.md) and the files, copies the mod to `~/.config/herdr-app/mods/architect` and checks it. The setup links the `architect` command and adds the skill for the agents it knows. The agent then makes sure the skill is in its own skills folder, wherever that is. If it skipped the setup, run it yourself:
+It reads [RECIPE.md](../RECIPE.md) and the files, copies the mod to `~/.config/herdr-app/mods/architect` and checks it. The setup links the `architect` command and adds the skills for the agents it knows. The agent then makes sure the skills are in its own skills folder, wherever that is. If it skipped the setup, run it yourself:
 
 ```sh
 node ~/.config/herdr-app/mods/architect/bin/architect.mjs setup
@@ -53,29 +54,33 @@ The script:
 2. copies the mod to `~/.config/herdr-app/mods/architect`, replacing an older copy
 3. asks Herdr to check that the mod loads
 4. links the command to `~/.local/bin/architect`
-5. copies the skill to each agent you have (see the table below)
+5. copies the skills to each agent you have (see the table below)
 6. tells you if d2 or librsvg is missing, or if `~/.local/bin` is not on your `PATH`
 
-If you already have a different skill or command called `architect`, the script leaves it alone and says so.
+If you already have a different skill called `architect` or `inspect`, or another command called `architect`, the script leaves it alone and says so.
 
 Keep the cloned folder: you need it to update. If you moved Herdr's home with `HERDR_APP_HOME`, the script uses that folder.
 
-| Agent | The skill goes to | Moved with | Use it with |
+| Agent | The skills go to | Moved with | Use it with |
 |---|---|---|---|
-| Claude Code | `~/.claude/skills/architect` | `CLAUDE_CONFIG_DIR` | `/architect` |
-| OpenCode | `~/.config/opencode/skills/architect` | `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME` | `@architect` |
-| Pi | `~/.pi/agent/skills/architect` | `PI_CODING_AGENT_DIR` | `/skill:architect` |
-| Hermes | `~/.hermes/skills/architect` | `HERMES_HOME` | `/architect` |
+| Claude Code | `~/.claude/skills/architect` and `/inspect` | `CLAUDE_CONFIG_DIR` | `/architect`, `/inspect` |
+| OpenCode | `~/.config/opencode/skills/architect` and `/inspect` | `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME` | `@architect`, `@inspect` |
+| Pi | `~/.pi/agent/skills/architect` and `/inspect` | `PI_CODING_AGENT_DIR` | `/skill:architect`, `/skill:inspect` |
+| Hermes | `~/.hermes/skills/architect` and `/inspect` | `HERMES_HOME` | `/architect`, `/inspect` |
 
-An agent counts as present when its config folder exists. If you add one later, run `architect setup` again. Each Hermes profile has its own skills: run `architect setup` from inside the profile. Setup replaces an older copy of this skill, including changes you made to it; put your own rules in `~/.config/herdr-app/data/architect/AGENTS.local.md` instead.
+An agent counts as present when its config folder exists. If you add one later, run `architect setup` again. Each Hermes profile has its own skills: run `architect setup` from inside the profile. Setup replaces an older copy of these skills, including changes you made to them; put your own rules in `~/.config/herdr-app/data/architect/AGENTS.local.md` instead.
 
-Start a new agent session afterwards, so it finds the skill.
+Start a new agent session afterwards, so it finds the skills.
 
 ### Another agent
 
-Any agent that runs in a Herdr terminal and can use the shell can write plans. Tell it:
+Any agent that runs in a Herdr terminal and can use the shell can write plans and inspections. Tell it:
 
 > Run `architect guide`, read the file it prints, and write me a plan for …
+
+or:
+
+> Run `architect guide`, read the file it prints, and inspect pull request 412
 
 To make that permanent, put it in the instructions file your agent reads, such as `AGENTS.md`.
 
@@ -95,6 +100,16 @@ architect open
 
 This plan is only for looking around. A review goes to the terminal that ran `architect open`, and here that is your own shell, which could run the text as commands. If you click **Send review** or **Approve plan**, architect warns you first. Choose **Cancel**.
 
+To look at an inspection too, copy one of the example inspections with its diff:
+
+```sh
+cp "$(dirname "$(architect guide)")"/examples/inspect-rate-limiter/inspect-214.* .architect/
+architect check --inspect 214
+architect open --inspect 214
+```
+
+`architect check` prints `No problems.` and an Inspection tab named "PR #214" opens with three views and the agent's findings. This folder has no GitHub pull request behind it, so **Publish** can only explain why it can't post.
+
 ## 3. Make your first plan
 
 Go to a project in a Herdr terminal, start your agent and ask (`@architect` in OpenCode, `/skill:architect` in Pi):
@@ -105,6 +120,14 @@ Go to a project in a Herdr terminal, start your agent and ask (`@architect` in O
 
 The Plan tab opens when the plan is ready. [How to review it](../README.md#use-it) is in the README.
 
+To review a pull request, start Claude Code in a worktree of its repository and ask:
+
+```
+/inspect <pr number>
+```
+
+The Inspection tab opens when the inspection is ready. [How to inspect](../README.md#inspect-a-pull-request) is in the README.
+
 ## Update
 
 If an agent added the mod, ask it to update the mod from the same address and run the setup again. If you cloned the repository, run this in that folder:
@@ -114,7 +137,7 @@ git pull
 ./scripts/install.sh
 ```
 
-Herdr reloads the mod by itself. Your plans and drafts stay.
+Herdr reloads the mod by itself. Your plans, inspections and drafts stay.
 
 ## Uninstall
 
@@ -124,9 +147,9 @@ From a clone of the repository:
 ./scripts/uninstall.sh
 ```
 
-This keeps your drafts, the versions you reviewed and your preferences. To delete those too, run `./scripts/uninstall.sh --purge`.
+It removes both skills and keeps your drafts, the versions you reviewed and your preferences. To delete those too, run `./scripts/uninstall.sh --purge`.
 
-Plans in your projects stay in their `.architect` folders.
+Plans and inspections in your projects stay in their `.architect` folders.
 
 ## If something goes wrong
 
@@ -151,6 +174,15 @@ There is no `.architect/plan.md` in the folders of this space. Run `architect op
 
 **The footer says "No agent linked"**
 The plan was opened from outside an agent's terminal, for example from the command palette. You can still review it. Herdr asks which agent should get the review when you send it.
+
+**Claude Code doesn't know `/inspect`**
+Check that `~/.claude/skills/inspect/SKILL.md` exists, then start a new session. If you installed architect 0.1, run `./scripts/install.sh` (or `architect setup`) again to add it.
+
+**Publish says "GitHub CLI not found" or "Sign in to GitHub"**
+The Inspection tab publishes with the GitHub CLI and your own login. Run `brew install gh` and `gh auth login`, then press **Publish** again. Nothing was posted.
+
+**The confirm says "The PR has new commits since this inspection"**
+Your comments go on the version you inspected. To review the new commits too, cancel and ask the agent to run `/inspect <pr>` again.
 
 **A diagram looks wrong or out of date**
 Close the tab and run `architect open` again. It rebuilds everything from `plan.md`.

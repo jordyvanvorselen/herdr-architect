@@ -399,3 +399,19 @@ the agent's rewrite → round 2 on its own; the follow-up popup. Nothing was pos
   "on GitHub" too (the record says `source: github` for them).
 - Not exercised with real input: clicks, the f/a/r keys, typing a follow-up. Light theme not looked at.
 - The "can't resolve" reasons appear only after the first Publish press (no network before it, by design).
+
+## Release 0.2.0: user docs and the spec brought up to date
+
+What exists: README "Inspect a pull request" (loop, round 2, keys, an excerpt of `examples/inspect-rate-limiter`, per-project
+preferences and naming a reviewer), inspection rows in the CLI table, "Where your files are" and Troubleshooting, and the network
+paragraph replaced. `docs/install.md` (gh as a requirement for inspections, both skills, an inspection in "Check that it works",
+three new troubleshooting entries), CONTRIBUTING (folders, fake gh), CHANGELOG 0.2.0, `package.json` 0.2.0 (the only place the
+version lives, as for 0.1.1). SPEC-INSPECT.md: status line, the build's decisions folded in, the spike table now says what is verified.
+
+- **RECIPE.md touched too** (outside the listed scope): it promised "doesn't use the network", named one skill and one palette entry.
+  Only those lines changed.
+- **No screenshot of the Inspection tab**: an HTML comment in the README marks where `docs/inspection.png` goes.
+- The README excerpt is cut from the example at line boundaries (the second header line at its first sentence, the views after the
+  module map, some anchors); every kept line is verbatim, and the excerpt alone passes `architect check` with 0 errors.
+- Every command in the README and install guide was run: `init --inspect`, `check`/`render`/`open --dry-run` with `--inspect`, the
+  install guide's copy of `inspect-rate-limiter`, and `--help`. Troubleshooting rows quote the titles in `core/github.js`.

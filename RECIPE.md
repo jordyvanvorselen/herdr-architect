@@ -7,11 +7,11 @@ Your agent writes its plan as one Markdown file with D2 diagrams. This mod shows
 ## Add it
 
 1. Copy `mods/architect/` to `mods/architect/` in the Herdr home and run `herdr-app check` on it.
-2. Ask the person if you may run `node ~/.config/herdr-app/mods/architect/bin/architect.mjs setup`. It links `~/.local/bin/architect` and copies the `architect` skill to the skills folder of every agent it finds: Claude Code, OpenCode, Pi and Hermes. Run it from the agent the person uses, so that it sees that agent's own config folder. It leaves another program or skill of that name alone. Without this step agents can't open plans.
-3. Make sure the skill is where **you**, the agent doing this, load your user-level skills from: `<your skills folder>/architect/SKILL.md`. You know that folder; the setup only knows the four agents above in their usual places. If it's not there, copy `mods/architect/skill/SKILL.md` to it. Leave a different skill of that name alone. If you don't support skills, tell the person to ask you to follow `architect guide`. Then tell them where the skill is, how to call it, and to start a new session.
-4. It needs `d2` 0.11 and Node 20 or newer, installed any way you like. `rsvg-convert` (from librsvg) keeps diagrams sharp when zoomed.
+2. Ask the person if you may run `node ~/.config/herdr-app/mods/architect/bin/architect.mjs setup`. It links `~/.local/bin/architect` and copies the `architect` and `inspect` skills to the skills folder of every agent it finds: Claude Code, OpenCode, Pi and Hermes. Run it from the agent the person uses, so that it sees that agent's own config folder. It leaves another program or skill of those names alone. Without this step agents can't open plans or inspections.
+3. Make sure the skills are where **you**, the agent doing this, load your user-level skills from: `<your skills folder>/architect/SKILL.md` and `<your skills folder>/inspect/SKILL.md`. You know that folder; the setup only knows the four agents above in their usual places. If they're not there, copy `mods/architect/skill/SKILL.md` and `mods/architect/skill/inspect/SKILL.md` to them. Leave a different skill of either name alone. If you don't support skills, tell the person to ask you to follow `architect guide`. Then tell them where the skills are, how to call them, and to start a new session.
+4. It needs `d2` 0.11 and Node 20 or newer, installed any way you like. `rsvg-convert` (from librsvg) keeps diagrams sharp when zoomed. Inspections also need the GitHub CLI (`gh`), signed in.
 
-It reads and writes outside its own folder: the plan and the review in the project's `.architect/`, and drafts in `data/architect/`. It runs `d2`, `rsvg-convert`, `git rev-parse`, `hc send` and small file commands. It doesn't use the network. There are no keys to merge.
+It reads and writes outside its own folder: plans, reviews, inspections and their published records in the project's `.architect/`, and drafts in `data/architect/`. It runs `d2`, `rsvg-convert`, `git rev-parse`, `hc send`, `gh` and small file commands. Its only network use is `gh`, with the person's own login, when they press Publish in the Inspection tab. There are no keys to merge.
 
 ## What you see
 
@@ -38,10 +38,10 @@ It reads and writes outside its own folder: the plan and the review in the proje
 
 ## Built from
 
-- **Mod** `mods/architect/`: `main.js` picks a face by `props.kind`: the tab (none), `comment`, `pick-agent`, `confirm-approve`, `confirm-terminal`. `mod.json` has `"place": "none"` and a palette entry, "Architect: open plan".
+- **Mod** `mods/architect/`: `main.js` picks a face by `props.kind`: the tab (none), `comment`, `pick-agent`, `confirm-approve`, `confirm-terminal`. `mod.json` has `"place": "none"` and two palette entries, "Architect: open plan" and "Architect: open inspection".
 - **Tab props:** `plan` (absolute path), `terminal` (who gets the review), `cwd`. `architect open` runs `tab.new` with them.
 - `core/`: plain modules without imports from Herdr or Node, shared with the command: the plan parser, checks, diff, review text, hit regions from d2's SVG, zoom and pan.
-- `ui/`: the tab and dialogs. `bin/architect.mjs`: the command. `AGENTS.md`, `reference/`, `examples/`: the guide agents follow. `skill/`: the skill for Claude Code, OpenCode, Pi and Hermes.
+- `ui/`: the tab and dialogs. `bin/architect.mjs`: the command. `AGENTS.md`, `reference/`, `examples/`: the guide agents follow. `skill/`: the skills (`architect`, `inspect`) for Claude Code, OpenCode, Pi and Hermes.
 - **herdr:** `props`, `theme`, `settings`, `agents`, `terminals`, `spaces`, `panes`, `hc`, `exec`, `notify`, `openOverlay`, `closeOverlay`, `watchFolder`, `nextCommand`, `checking`, `window`, `appHome`, `home`, `readTextFile`, `writeTextFile`.
 - **Pictures:** the theme and `d2/classes.d2` go in front of the view's source, `d2` makes an SVG, `image()` shows it at once and a PNG from `rsvg-convert` replaces it.
 

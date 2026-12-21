@@ -2,7 +2,7 @@
 
 Design for reviewing pull requests in the same mod. It extends `SPEC.md`, which stays authoritative for everything a plan and an inspection share (rendering, hit regions, the comment popup, sessions, conventions). Where the two disagree about shared behaviour, stop and report instead of guessing.
 
-Status: agreed in a brainstorm on 2026-12-21. Nothing is built. The GitHub calls in "Publishing" are unverified and need a spike first (see "To verify by spike").
+Status: agreed in a brainstorm on 2026-12-21, built the same day for 0.2.0. This text includes the decisions taken while building; `BUILD-NOTES.md` has the detail. The GitHub write calls follow `SPIKE-INSPECT.md` and still need its manual test (M1–M12) on a throwaway PR; see "Verified by spike".
 
 ## Product
 
@@ -41,7 +41,7 @@ With no reviewer named, the agent uses whatever review ability it has and says s
 
 Round 1:
 
-1. `/inspect 412`: the agent fetches the PR and reads the diff.
+1. `/inspect 412`: the agent stores the PR's diff (`gh pr diff 412 > .architect/inspect-412.diff`), notes its head commit and reads the code. How it gets the code (a new worktree, a checkout, reading through `gh`) is left to the agent and the preferences; the guide forbids switching the branch of a worktree the person works in without asking.
 2. It writes the views. A module map first, then what the PR needs: Events, How it flows, Plan vs actual when an approved plan exists.
 3. It runs the reviewer named in the preferences.
 4. It triages every finding: is it real, what happens when it is not fixed, roughly how many lines the fix takes.
@@ -51,7 +51,7 @@ Round 1:
 
 Round 2, after the author pushed:
 
-8. `/inspect 412` again. The agent reads what was published, the author's replies and the new commits, and adds a Review vs actual view with a verdict per published comment. New code gets findings like in round 1.
+8. `/inspect 412` again. The agent reads what was published, the author's replies and the new commits, and adds a Review vs actual view with a verdict per published comment. Threads the person started on GitHub directly, outside the tab, are listed under Published too. New code gets findings like in round 1.
 9. The person follows up, accepts or lets go, and publishes round 2.
 
 ## The inspection file
@@ -61,7 +61,7 @@ Round 2, after the author pushed:
 ``````markdown
 # PR #412: Add status moments
 
-> Base: main · Head: feature/status-moments · 14 files · round 1
+> Base: main · Head: feature/status-moments · commit <full head sha> · 14 files · round 1
 
 ## Views
 ### Module map: Status logic moves into alarm
@@ -75,6 +75,7 @@ alarm: alarm {
 - anchor alarm: module alarm/moment/StatusMoment.kt
 - anchor alarm.moment: file alarm/moment/StatusMoment.kt
 - anchor alarm.listener: symbol alarm/listener/StatusListener.kt#onStatus
+- files alarm: alarm/**
 
 ## Findings
 ### F1: Listener drops retries
@@ -89,12 +90,16 @@ alarm: alarm {
 ### C1: (round 2 only, see "Review vs actual")
 ``````
 
+- The title is `# PR #<n>: <title>`; that title, or Findings/Published without Steps, is what makes a file an inspection.
+- The header line carries `commit <sha>`: the full head sha the inspection was written for. Comments are posted on that commit.
 - `Views` is required. `Findings` is optional (a PR can be clean). `Published` appears from round 2. Section order is fixed.
 - Views follow the plan rules: one d2 block, a kind and a title that states a claim, classes only, no colours.
-- **Anchors are not d2.** d2 would read an `anchor:` key as a child shape, so anchors are list lines after the block: `- anchor <d2 id>: <level> <path>[#symbol][:line]`. An object without an anchor can still be clicked, and its comment is placed by the agent at publish time (see "Placement").
+- **Anchors are not d2.** d2 would read an `anchor:` key as a child shape, so anchors are list lines after the block: `- anchor <d2 id>: <level> <path>[#symbol][:line]`. A line is `42` or `R42` (after the change) or `L42` (a removed line); a range `40-42` is posted on its last line. A `module` anchor may name a folder. An object without an anchor can still be clicked (see "Anchors and placement").
+- **Other list lines after a view's block**: `- files <id>: <paths or globs>` gives an object its files, `- aside <id>: <globs>` marks the set-aside box, `- verdict <id>: …` (see "Verdicts"), and on a Plan vs actual view `- plan: "<title>" v3, approved <date>, steps 2 and 3` and `- decision D1 <question>: honoured|not honoured[, note]`.
 - Stable ids: views `V1…`, findings `F1…`, published comments `C1…`, objects by d2 id.
 - `real` starts with `yes`, `no` or `unsure`, then one line of evidence. `unfixed` is one sentence. `fix` is a rough line count.
 - `object` ties a finding to a node so the tab can badge it. Optional.
+- A drift finding (Plan vs actual) carries `- verdict: <plan verdict>[, note]` instead of `real`, `unfixed` and `fix`.
 - Counts on a module box ("14 files + 8 tests · +980 −40") are label text written by the agent.
 
 ## Anchors and placement
@@ -110,7 +115,7 @@ Every published comment lands somewhere in the diff, so every comment has a thre
 
 The agent proposes the placement in the anchor. The person sees it in the comment popup and again in the publish confirm, and can pick another file of the module in the popup.
 
-Placement is resolved against the diff before anything is sent. A comment that cannot go inline is downgraded to file level, never dropped.
+Placement is resolved offline against the stored diff before anything is sent. Commentable lines are those inside a hunk: added and context lines on the right side, removed lines on the left. A comment without its own anchor takes its object's anchor, else the object's first changed file, else the PR's first file, so it is never dropped. A line outside the diff, a binary file, or a symbol whose declaration is not in the diff goes file-level, and a symbol comment then starts with "About `symbol`:" unless the text names it.
 
 ## The Inspection tab
 
@@ -190,10 +195,10 @@ Two levels keep the existing budget of nine boxes per view. This is a recommenda
 
 - A module box shows counts, not files.
 - **Tests are a second count on the module box** ("14 files + 8 tests"), so they stay next to what they test. The agent may choose otherwise.
-- Moves between modules get their own arrow.
+- Moves between modules get their own labelled arrow. There is no `moved` status class.
 - Noise (generated code, migrations, pure renames) goes into a counted "set aside" box. Its files are still listed in the right column, so nothing is hidden.
 - Files that moved without changing collapse into one line.
-- Only modules that need it get a detail view.
+- Only modules that need it get a detail view. Its kind is `Module map › <module>`, which is how the tab nests it under the overview.
 - In the overview the right column lists the files by module, and the person can mark a module as seen. Seen marks are saved with the draft.
 - A click on a module box is a module comment. A click on a class in a detail view is a file or symbol comment.
 
@@ -282,12 +287,14 @@ A card puts three things side by side: what was asked, what the author replied, 
 | Accept (fixed differently) or Let it go | Resolves the thread |
 | Fixed as stated | Pre-ticked to resolve. The person can untick it in the confirm |
 
-- The tab resolves only threads this person published, and only when they decided the matter is settled. Threads started by others are never touched.
+- The tab resolves only threads this person started, only when they decided the matter is settled, and only where GitHub allows it (`viewerCanResolve`: GitHub lets the PR author and people with write access resolve, not every reviewer). Other rows in the confirm are disabled with the reason. Threads started by others are never touched.
 - New code since round 1 is outlined with the existing "since" tags and gets findings like in round 1.
 
 ## Publishing
 
-One press on **Publish review** opens a confirm and then posts a submitted GitHub review. There is no pending or draft step on GitHub.
+One press on **Publish review** reads the PR (read-only `gh` calls), opens a confirm, and then posts a submitted GitHub review.
+
+REST can't put file-level comments in a review, so publishing uses GraphQL: create a pending review on the inspected commit, add every comment with `addPullRequestReviewThread` (`subjectType` FILE or LINE) and every round-2 reply with `addPullRequestReviewThreadReply`, then submit with the verdict. A pending review is visible only to its author. As soon as the pending review exists, the tab stores its id and the planned comments in `.architect/inspect-<pr>.publishing`, so the next publish can clean up after a crash, or record a review that did go out without posting it twice. A pending review the person made on github.com is never touched: publishing stops and says so. Resolves run after the submit succeeded, so a failed publish never leaves threads resolved.
 
 ```
 ┌ Publish review on PR #412 ────────────────────────────────┐
@@ -305,12 +312,15 @@ One press on **Publish review** opens a confirm and then posts a submitted GitHu
 ```
 
 - The confirm lists every comment with its text and where it lands, and in round 2 the replies and the threads that will be resolved.
-- **Verdict default**: Comment. In round 2 it defaults to Approve when every published comment is fixed or accepted and no new finding was kept.
-- **All or nothing**: placements are checked against the diff first, and the review is posted as one unit. A failure leaves nothing half-posted on the PR and shows the error as a toast.
+- **Verdict default**: Comment. In round 2 it defaults to Approve when every published comment is settled (fixed as stated and still ticked, accepted or let go), no new finding was kept and the person wrote no new comment. Once a round is published the default is Comment again.
+- **Own PR**: GitHub doesn't let the author approve; the confirm offers Comment only.
+- **Round 2 with nothing to say** (no replies, no new comments, verdict Comment) posts no review, only the resolves.
+- **Head moved**: with a full sha in the header the comments go on the inspected commit and the confirm says the PR has new commits. With an abbreviated sha that differs, publishing stops and asks for `/inspect` again. With no sha, the current head is used with a warning.
+- **All or nothing**: placements are checked against the diff first, and a failure before the submit deletes the pending review, so nothing is left on the PR. A failed submit is read back before rolling back, because a timeout can hide a success. The error shows in a strip above the footer (with its `gh` command and Try again) and as a toast.
 - **The mod publishes, not the agent.** The mod runs `gh` with the person's own login, so what the confirm shows is exactly what is posted. The agent can't approve, publish or reword a review, the same rule as for plans.
-- After publishing, the tab writes `.architect/inspect-<pr>.published.md` (every comment as posted, its placement and its thread) and snapshots the inspection. Round 2 reads that file.
+- After publishing, the tab reads the threads back, writes `.architect/inspect-<pr>.published.md` and snapshots the inspection. The record is cumulative: it is rewritten each round and keeps earlier entries, comments `C<n>`, follow-up replies `R<n>` with `reply-to`, `resolved: round N`, and threads found on GitHub that the person started outside the tab (`source: github`). Round 2 copies each `C…` entry under `## Published` and adds `verdict`, `reply` and `actual`.
 
-This ends the README's promise that architect makes no network requests. The new promise: the only network use is `gh`, and only when the person presses Publish.
+This ends the README's promise that architect makes no network requests. The new promise: the mod's only network use is `gh`, only when the person presses Publish. The agent uses `gh` itself, read-only, to write the inspection.
 
 ## Checks
 
@@ -318,27 +328,29 @@ This ends the README's promise that architect makes no network requests. The new
 
 - The plan rules for views: each d2 block compiles, the budget, labelled arrows, known classes only, a title that states a claim.
 - A changed file of the PR appears in no anchor and in no set-aside group (warn).
-- An anchor names a path, symbol or line that is not in the PR (error).
+- An anchor names a path or line that is not in the PR (error). A symbol the diff never mentions only warns, because such a comment lands file-level.
 - A finding lacks `real`, `unfixed` or `fix`, or `real` does not start with yes, no or unsure (error).
 - A finding's `object` is not in any view (error).
 - A `verdict` is not one of the four of its view kind (error).
 - Round 2: a published comment has no verdict (warn).
 
-The changed-file check needs the PR's file list. The agent stores it when it writes the inspection, so `check` itself stays offline.
+The diff checks need the PR's diff. The agent stores it as `.architect/inspect-<pr>.diff` (`gh pr diff`), so `check` itself stays offline. Without it `check` warns once with the exact command and skips the diff rules.
 
 ## CLI and skill
 
 - `architect check`, `render` and `open` accept an inspection file and behave as for plans.
-- `architect init --inspect <pr>` writes a skeleton inspection.
+- `architect init --inspect <pr>` writes a skeleton inspection. On every command `--inspect <pr>` is short for `.architect/inspect-<pr>.md`.
+- `architect open` names the tab `PR #<n>`; the mod picks the Inspection or Plan face from the file.
 - `architect setup` also installs the `/inspect` skill. `/review` is usually taken, which is why the name differs.
 - The palette gets "Architect: open inspection".
 
 ## Where things live
 
 - Inspection: `<worktree>/.architect/inspect-<pr>.md`.
-- What was published: `<worktree>/.architect/inspect-<pr>.published.md`, overwritten per round.
+- The PR's diff: `<worktree>/.architect/inspect-<pr>.diff`, written by the agent.
+- What was published: `<worktree>/.architect/inspect-<pr>.published.md`, cumulative over rounds. `inspect-<pr>.publishing` exists only while a publish runs or after one crashed.
 - Project preferences: `<worktree>/.architect/AGENTS.local.md`. Never written by us.
-- Mod state: `~/.config/herdr-app/data/architect/<key>/` as for plans, where the key is a hash of the inspection path. `state.json` adds: kept, edited and dismissed findings, chosen placements, seen modules, the verdict choice, round, and what was published.
+- Mod state: `~/.config/herdr-app/data/architect/<key>/` as for plans, where the key is a hash of the inspection path. `state.json` adds: kept, edited and dismissed findings, chosen placements, seen modules, the verdict choice, round, thread decisions, and what was published. `snapshots/round<n>.md` holds each published round for the "since round" marks; `gh/` holds GraphQL request bodies only while a call runs (`exec` has no stdin).
 
 ## Reuse
 
@@ -347,33 +359,38 @@ The changed-file check needs the PR's file list. The agent stores it when it wri
 | `core/render.js`, `hits.js`, `viewport.js`, `theme.js` | Unchanged |
 | `core/plan.js` | Shares the line scanner and the view parser. A new `core/inspection.js` parses anchors, findings, verdicts and published comments |
 | `core/lint.js` | View rules shared. Inspection rules added |
-| `core/diff.js` | "Since round 1" on views and objects |
+| `core/diff.js` | "Since round 1" on views and objects. Inspection views are matched by kind and title, not position |
 | `core/session.js` | Comments unchanged. Finding and round state added |
 | `core/review.js` | A sibling `core/publish.js` builds the GitHub payload from the session. Pure: no process spawning |
 | `ui/*` | Layout, diagram and comment popup shared. The right column, the footer and the confirm differ by document type |
 
-## To verify by spike
+## Verified by spike
 
-Assumptions about GitHub that the design depends on. None are tested.
+`SPIKE-INSPECT.md` holds the evidence and the call sequences. Nothing was posted to GitHub: docs, schema introspection and read-only queries only, and the tab was tested against a fake `gh`.
 
-1. A review with file-level and line comments can be created and submitted as one unit. The REST review endpoint documents line comments in its `comments` array. File-level comments may need GraphQL: create a pending review, add threads with a file subject, submit, and delete the pending review when a step fails.
-2. A reply to a thread and resolving a thread work through `gh api graphql`, and resolving is allowed for the review's author.
-3. Which lines of a diff accept an inline comment, and how to test that offline from the diff the agent stored.
-4. Thread ids are stable between rounds and can be read back with the author's replies.
-5. `exec("gh", …)` from the mod uses the person's `gh` login and returns errors the tab can show.
-6. A person can't approve their own PR. The confirm should hide Approve then.
+| # | Assumption | Result |
+|---|---|---|
+| 1 | File-level and line comments go out as one unit | Verified by introspection, corrected: pending review, threads, submit (see "Publishing"). Not transactional; all-or-nothing comes from deleting the pending review. Unverified until manual test M1–M3. |
+| 2 | Reply and resolve through `gh api graphql`; the review's author may resolve | Calls verified by introspection. The permission was wrong: resolving needs PR authorship or write access. Unverified until M6 and M8. |
+| 3 | Which lines take an inline comment, offline | Verified by the docs and a parser run on a real diff. GitHub's error for a line outside the diff is unverified (M2). Very large diffs are unverified (M12). |
+| 4 | Thread ids are stable between rounds and readable with replies | Verified by read-only observation. Whether the id returned for a pending thread survives the submit is unverified (M5); the tab reads the threads back after submit, so it doesn't depend on it. |
+| 5 | `exec("gh", …)` uses the person's login and returns errors the tab can show | Verified from the mod API docs and `gh` failure cases in a shell (exit 4: signed out). Not run from inside Herdr (M10). |
+| 6 | Nobody can approve their own PR | Verified by the docs; the confirm offers Comment only. Request changes on your own PR is unverified (M7). |
 
-## Open questions
+## Decided during the build
 
-- Whether moves need a `moved` status class next to `new`, `changed` and `removed`, or labelled arrows are enough.
-- How the agent gets the PR's code: a checkout in the current worktree, a new worktree, or reading through `gh`. Left to the agent and the preferences for now.
-- Round 2 for comments the person wrote on GitHub directly, outside the tab.
+- Moves are labelled arrows. No `moved` status class.
+- How the agent gets the PR's code is left to the agent and the preferences. The guide suggests a separate worktree and forbids switching the branch of a worktree the person works in without asking.
+- In round 2 the agent also lists, under Published, threads the person started on GitHub directly. The tab shows them as "yours · on GitHub".
 
 ## Out of scope for the first version
 
 A code or diff viewer in the tab, comments on a selected piece of text, a list of PRs waiting for review inside Herdr, asking the agent about one finding from the tab, hosts other than GitHub, advice about PR size.
 
-## Suggested build order
+## Build order
+
+All seven steps are built.
+
 
 1. Spike the GitHub calls above. The publishing design depends on them.
 2. `core/inspection.js`, the checks and the CLI, with fixtures and tests. Runs without Herdr.
