@@ -42,12 +42,15 @@ export function chooseOption(session, decisionId, index) {
   return { ...session, chosen };
 }
 
-/** Adds a comment, or replaces the one with the same id (popups post again on save). Empty text removes it. */
+/**
+ * Adds a comment, or replaces the one with the same id (popups post again on save). Text that is only whitespace removes it;
+ * any other text is kept exactly as typed, because that is what GitHub gets.
+ */
 export function upsertComment(session, { id, target, text, at = Date.now(), placement }) {
   const rest = session.comments.filter((c) => c.id !== id);
   if (!String(text ?? "").trim()) return { ...session, comments: rest };
   const existing = session.comments.findIndex((c) => c.id === id);
-  const comment = { id, target, text: String(text).trim(), at };
+  const comment = { id, target, text: String(text), at };
   if (placement !== undefined) comment.placement = placement;
   const comments = [...session.comments];
   if (existing >= 0) comments[existing] = comment; else comments.push(comment);
@@ -227,10 +230,13 @@ export function dismissFinding(session, id) {
   return setFinding(session, id, { state: "dismissed" });
 }
 
-/** Editing a finding keeps it: the person rewrote it because it should go out. Empty text goes back to the agent's text. */
+/**
+ * Editing a finding keeps it: the person rewrote it because it should go out, exactly as typed. Text that is only whitespace
+ * goes back to the agent's text.
+ */
 export function editFinding(session, id, text) {
-  const value = String(text ?? "").trim();
-  if (!value) {
+  const value = String(text ?? "");
+  if (!value.trim()) {
     const { text: _drop, ...rest } = session.findings[id] ?? {};
     return { ...session, findings: { ...session.findings, [id]: { ...rest, state: "kept" } } };
   }
@@ -306,10 +312,10 @@ function setThread(session, id, value) {
   return { ...session, threads };
 }
 
-/** A follow-up reply in the thread; empty text withdraws it. */
+/** A follow-up reply in the thread, kept exactly as typed; text that is only whitespace withdraws it. */
 export function followUp(session, id, text) {
-  const value = String(text ?? "").trim();
-  return setThread(session, id, value ? { action: "follow-up", text: value } : null);
+  const value = String(text ?? "");
+  return setThread(session, id, value.trim() ? { action: "follow-up", text: value } : null);
 }
 
 /** Accepts a comment that was fixed differently: resolves its thread. */
@@ -420,6 +426,22 @@ export function pruneInspectionDraft(session, inspection) {
   const threads = Object.fromEntries(Object.entries(session.threads).filter(([id]) => threadIds.has(id)));
   const same = Object.keys(findings).length === Object.keys(session.findings).length && Object.keys(threads).length === Object.keys(session.threads).length;
   return same ? session : { ...session, findings, threads };
+}
+
+/**
+ * Kept findings and the person's comments that the published record shows already went out this round (a publish whose
+ * draft wasn't saved): they are marked published like any posted this round, so they stop being offered and warned about.
+ * `hash` is the inspection's, as recordPublish takes it.
+ */
+export function markAlreadyPosted(session, { findings = [], commentIds = [], hash }) {
+  if (!findings.length && !commentIds.length) return session;
+  const before = publishedThisRound(session) ? session.published : { round: session.round, hash, at: Date.now(), verdict: null, findings: [], comments: 0, replies: 0, resolved: 0, url: null };
+  return {
+    ...session,
+    findings: Object.fromEntries(Object.entries(session.findings).filter(([id]) => !findings.includes(id))),
+    comments: session.comments.filter((c) => !commentIds.includes(c.id)),
+    published: { ...before, findings: [...new Set([...(before.findings ?? []), ...findings])] },
+  };
 }
 
 /**

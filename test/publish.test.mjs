@@ -2,13 +2,13 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
   confirmModel, plannedComments, postedBody, preparePublish, startPublish, nextStep, advance, reviewCommit, matchPostedThreads,
-  confirmFingerprint, nextPublishedRecord, onlyMarkersComments, startedByThisRun,
+  confirmFingerprint, nextPublishedRecord, onlyMarkersComments, startedByThisRun, leftoverOfMarker,
 } from "../mods/architect/core/publish.js";
 import { emptyInspectionSession, keepFinding, editFinding, upsertComment, followUp, setResolve, chooseVerdict, letGo } from "../mods/architect/core/session.js";
 import { parseInspection } from "../mods/architect/core/inspection.js";
 import { parseDiff } from "../mods/architect/core/diffmap.js";
 import { resolvePlacement, parseAnchor } from "../mods/architect/core/placement.js";
-import { parsePublishedRecord } from "../mods/architect/core/published-record.js";
+import { parsePublishedRecord, formatPublishingMarker, formatPublishedRecord, publishedRecordIsComplete, markerIsFresh, PUBLISH_LEASE_MS } from "../mods/architect/core/published-record.js";
 import { fixture } from "./helpers.mjs";
 
 const HEAD = "a3f9c1d2e4b5a6978877665544332211aabbccdd";
@@ -52,12 +52,15 @@ function prepare({ round2: r2 = false, marker = null, context = contextWith(), m
 const facts1 = prepare().result.facts;
 const prepared2 = prepare({ round2: true }).result;
 
+const pendingNode = (id, createdAt, bodies, totalCount = bodies.length) => ({ id, createdAt, comments: { totalCount, nodes: bodies.map((body) => ({ body, path: "a.kt" })) } });
+
 /** Answers like GitHub would when everything goes well; `over` replaces the answer for a step name. */
 function github(over = {}) {
   const posted = [];
   return (step) => {
     if (over[step.name]) return over[step.name](step, posted);
     if (step.kind !== "gh") return done;
+    if (step.name === "check-rollback") return ok(contextWith({ reviews: { nodes: [pendingNode("PRR_new", "x", posted.map((p) => p.body))] } }));
     if (step.name === "cleanup" || step.name === "rollback") return ok({ data: { deletePullRequestReview: { pullRequestReview: { id: "x", state: "PENDING" } } } });
     if (step.name === "start") return ok({ data: { addPullRequestReview: { pullRequestReview: { id: "PRR_new", state: "PENDING" } } } });
     if (step.name.startsWith("threads-") || step.name.startsWith("replies-") || step.name.startsWith("resolve-")) {
@@ -170,9 +173,10 @@ describe("the confirm, round 1", () => {
     const facts = prepare({ marker, context: contextWith({ reviews: { nodes: [{ id: "PRR_ours", createdAt: "x", comments: { totalCount: 1, nodes: [{ body: "Keep failed changes.", path: "a.kt" }] } }] } }) }).result.facts;
     const c = confirmModel({ inspection: round1, diff: diff1, session: kept, facts, marker });
     assert.equal(c.cleanup, "PRR_ours");
-    const { names, steps, result } = drive(startPublish({ confirm: c, facts, inspection: round1, files }), github());
-    assert.equal(names[0], "cleanup");
-    assert.deepEqual(steps[0].input.variables, { input: { pullRequestReviewId: "PRR_ours" } });
+    const lock = { "read-lock": () => ({ text: formatPublishingMarker(marker) }), "check-cleanup": () => ok(contextWith({ reviews: { nodes: [{ id: "PRR_ours", createdAt: "x", comments: { totalCount: 1, nodes: [{ body: "Keep failed changes.", path: "a.kt" }] } }] } })) };
+    const { names, steps, result } = drive(startPublish({ confirm: c, facts, inspection: round1, files }), github(lock));
+    assert.deepEqual(names.slice(0, 5), ["read-lock", "claim", "check-cleanup", "cleanup", "start"], "the leftover is read again right before it is deleted");
+    assert.deepEqual(steps[3].input.variables, { input: { pullRequestReviewId: "PRR_ours" } });
     assert.equal(result.status, "published");
   });
 
@@ -265,15 +269,15 @@ describe("publishing, step by step", () => {
   test("round 1: start a pending review, note it, add every comment in one call, submit, read back, record", () => {
     const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
     const { names, steps, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files, ghDir: "/gh", now: () => "2026-12-21T15:00:00Z" }), github());
-    assert.deepEqual(names, ["start", "write-marker", "threads-1", "submit", "read-back", "write-record", "save-session", "remove-marker"]);
-    assert.deepEqual(steps[0].input.variables.input, { pullRequestId: "PR_kwDOK8n1Ac5x", commitOID: HEAD });
-    assert.equal(steps[1].path, files.publishing);
-    assert.equal(JSON.parse(steps[1].text).reviewId, "PRR_new", "the marker is written before any comment is added, so a crash can be cleaned up");
-    const inputs = Object.values(steps[2].input.variables);
+    assert.deepEqual(names, ["read-lock", "claim", "start", "write-marker", "threads-1", "submit", "read-back", "write-record", "save-session", "remove-marker"]);
+    assert.deepEqual(steps[2].input.variables.input, { pullRequestId: "PR_kwDOK8n1Ac5x", commitOID: HEAD });
+    assert.equal(steps[3].path, files.publishing);
+    assert.equal(JSON.parse(steps[3].text).reviewId, "PRR_new", "the marker is written before any comment is added, so a crash can be cleaned up");
+    const inputs = Object.values(steps[4].input.variables);
     assert.deepEqual(inputs.map((i) => [i.subjectType, i.path, i.line ?? null]), [
       ["LINE", "alarm/listener/StatusListener.kt", 41], [inputs[1].subjectType, "notify/MomentHandler.kt", inputs[1].line ?? null], ["FILE", "alarm/moment/StatusMoment.kt", null],
     ]);
-    assert.deepEqual(steps[3].input.variables.input, { pullRequestReviewId: "PRR_new", event: "COMMENT" });
+    assert.deepEqual(steps[5].input.variables.input, { pullRequestReviewId: "PRR_new", event: "COMMENT" });
     assert.equal(result.status, "published");
     assert.deepEqual(result.session, { verdict: "comment", findings: ["F1", "F3"], comments: 3, replies: 0, resolved: 0, url: "https://github.com/acme/alarms/pull/412#pullrequestreview-9" });
     assert.equal(result.toast.kind, "success");
@@ -285,8 +289,8 @@ describe("publishing, step by step", () => {
     const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
     const refuse = { "threads-1": () => ({ code: 1, stdout: fixture("publish/threads-partial-failure.json"), stderr: "gh: pull_request_review_thread.line must be part of the diff" }) };
     const { names, steps, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(refuse));
-    assert.deepEqual(names, ["start", "write-marker", "threads-1", "rollback", "remove-marker-failed"]);
-    assert.deepEqual(steps[3].input.variables, { input: { pullRequestReviewId: "PRR_new" } });
+    assert.deepEqual(names, ["read-lock", "claim", "start", "write-marker", "threads-1", "check-rollback", "rollback", "remove-marker-failed"]);
+    assert.deepEqual(steps[6].input.variables, { input: { pullRequestReviewId: "PRR_new" } });
     assert.equal(result.status, "failed");
     assert.equal(result.failure.kind, "line-not-in-diff");
     assert.match(result.toast.message, /notify\/MomentHandler\.kt/);
@@ -297,7 +301,7 @@ describe("publishing, step by step", () => {
     const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
     const answers = { submit: () => ({ timedOut: true }), "check-submit": () => ok({ data: { node: { id: "PRR_new", state: "PENDING" } } }) };
     const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(answers));
-    assert.deepEqual(names.slice(-3), ["check-submit", "rollback", "remove-marker-failed"]);
+    assert.deepEqual(names.slice(-4), ["check-submit", "check-rollback", "rollback", "remove-marker-failed"]);
     assert.equal(result.failure.kind, "timeout");
   });
 
@@ -311,8 +315,11 @@ describe("publishing, step by step", () => {
   test("when GitHub can't even say whether the review went out, the marker stays so the next publish can clean up", () => {
     const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
     const answers = { submit: () => ({ timedOut: true }), "check-submit": () => ({ code: 1, stdout: "", stderr: "error connecting to api.github.com" }) };
-    const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(answers));
+    const { names, steps, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(answers));
     assert.ok(!names.some((n) => n.startsWith("remove")));
+    assert.equal(steps.at(-1).name, "release");
+    assert.equal(JSON.parse(steps.at(-1).text).reviewId, "PRR_new", "the marker is kept, only without the run id, so the next publish checks it and isn't told one is still running");
+    assert.equal(JSON.parse(steps.at(-1).text).runId, null);
     assert.equal(result.failure.kind, "submit-unknown");
   });
 
@@ -328,7 +335,7 @@ describe("publishing, step by step", () => {
     const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
     const answers = { start: () => ({ timedOut: true }), "find-started": () => ok(contextWith({ reviews: { nodes: [{ id: "PRR_new", createdAt: "2026-12-21T15:00:04Z", comments: { totalCount: 0, nodes: [] } }] } })) };
     const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files, now: () => "2026-12-21T15:00:00Z" }), github(answers));
-    assert.deepEqual(names.slice(0, 3), ["start", "find-started", "write-marker"]);
+    assert.deepEqual(names.slice(0, 5), ["read-lock", "claim", "start", "find-started", "write-marker"]);
     assert.equal(result.status, "published");
   });
 
@@ -347,10 +354,10 @@ describe("publishing, step by step", () => {
     const confirm = confirmModel({ inspection: round2, diff: diff2, session, ...prepared2 });
     const previous = parsePublishedRecord(fixture("publish/published-round1.md"));
     const { names, steps, result } = drive(startPublish({ confirm, facts: prepared2.facts, inspection: round2, files, previous }), github());
-    assert.deepEqual(names, ["start", "write-marker", "replies-1", "submit", "resolve-1", "read-back", "write-record", "save-session", "remove-marker"]);
+    assert.deepEqual(names, ["read-lock", "claim", "start", "write-marker", "replies-1", "submit", "resolve-1", "read-back", "write-record", "save-session", "remove-marker"]);
     assert.ok(names.indexOf("resolve-1") > names.indexOf("submit"), "a failed publish must never leave threads resolved");
-    assert.deepEqual(steps[2].input.variables.r0, { pullRequestReviewId: "PRR_new", pullRequestReviewThreadId: "PRRT_kwDOK8n1Ac5mQ1aA", body: "Still in alarm/: only the class was renamed." });
-    assert.deepEqual(steps[4].input.variables, { a0: { threadId: "PRRT_kwDOK8n1Ac5mQ1aB" } });
+    assert.deepEqual(steps[4].input.variables.r0, { pullRequestReviewId: "PRR_new", pullRequestReviewThreadId: "PRRT_kwDOK8n1Ac5mQ1aA", body: "Still in alarm/: only the class was renamed." });
+    assert.deepEqual(steps[6].input.variables, { a0: { threadId: "PRRT_kwDOK8n1Ac5mQ1aB" } });
     const record = parsePublishedRecord(result.record.text);
     assert.equal(record.entries.find((e) => e.thread === "PRRT_kwDOK8n1Ac5mQ1aB").resolved, 2);
     assert.equal(record.entries.find((e) => e.kind === "reply").replyTo, "C1");
@@ -371,7 +378,7 @@ describe("publishing, step by step", () => {
   test("resolves only: no review and no marker, just the resolve call and the record", () => {
     const confirm = confirmModel({ inspection: round2, diff: diff2, session: emptyInspectionSession(), ...prepared2 });
     const { names, result } = drive(startPublish({ confirm, facts: prepared2.facts, inspection: round2, files }), github());
-    assert.deepEqual(names, ["resolve-1", "write-record", "save-session"]);
+    assert.deepEqual(names, ["read-lock", "resolve-1", "write-record", "save-session"], "resolving alone claims nothing, but still waits for a publish running elsewhere");
     assert.equal(result.status, "resolved");
     assert.deepEqual(result.session, { verdict: null, findings: [], comments: 0, replies: 0, resolved: 1, url: null });
   });
@@ -382,8 +389,8 @@ describe("publishing, step by step", () => {
     const markerReview = { id: "PRR_new", state: "COMMENTED", url: "https://github.com/acme/alarms/pull/412#pullrequestreview-9" };
     const confirm = confirmModel({ inspection: round1, diff: diff1, session: emptyInspectionSession(), facts: facts1, marker, markerReview });
     const readBack = { "read-back": () => ok({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: confirm1.comments.map((c, i) => ({ id: `PRRT_r${i}`, path: c.placement.path, subjectType: c.placement.kind === "line" ? "LINE" : "FILE", line: c.placement.line, comments: { nodes: [{ body: c.body, viewerDidAuthor: true, pullRequestReview: { id: "PRR_new", state: "COMMENTED" } }] } })) } } } } }) };
-    const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(readBack));
-    assert.deepEqual(names, ["read-back", "write-record", "save-session", "remove-marker"]);
+    const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github({ ...readBack, "read-lock": () => ({ text: formatPublishingMarker(marker) }) }));
+    assert.deepEqual(names, ["read-lock", "claim", "read-back", "write-record", "save-session", "remove-marker"]);
     assert.equal(result.status, "recorded");
     assert.deepEqual(parsePublishedRecord(result.record.text).entries.map((e) => e.thread), ["PRRT_r0", "PRRT_r1", "PRRT_r2"]);
   });
@@ -417,7 +424,6 @@ describe("the inspection header", () => {
 
 describe("publish safety", () => {
   const T0 = "2026-12-21T15:00:00Z";
-  const pendingNode = (id, createdAt, bodies, totalCount = bodies.length) => ({ id, createdAt, comments: { totalCount, nodes: bodies.map((body) => ({ body, path: "a.kt" })) } });
 
   test("S3: the fingerprint of a confirm changes with any comment text, verdict, summary or tick, and only then", () => {
     const base = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
@@ -489,17 +495,17 @@ describe("publish safety", () => {
     const tryWith = (node) => drive(startPublish({ confirm, facts: facts1, inspection: round1, files, now: () => T0 }),
       github({ start: () => ({ timedOut: true }), "find-started": () => ok(contextWith({ reviews: { nodes: [node] } })) }));
     const older = tryWith(pendingNode("PRR_old", "2026-12-21T14:00:00Z", []));
-    assert.deepEqual([older.names, older.result.failure.kind], [["start", "find-started"], "timeout"], "an older pending review is the person's, not ours");
+    assert.deepEqual([older.names, older.result.failure.kind], [["read-lock", "claim", "start", "find-started", "release"], "timeout"], "an older pending review is the person's, not ours");
     const busy = tryWith(pendingNode("PRR_busy", "2026-12-21T15:00:03Z", ["mine"]));
-    assert.deepEqual(busy.names, ["start", "find-started"], "a pending review with comments is never adopted");
+    assert.deepEqual(busy.names, ["read-lock", "claim", "start", "find-started", "release"], "a pending review with comments is never adopted");
     assert.equal(startedByThisRun({ id: "PRR_skew", createdAt: "2026-12-21T14:59:00Z", commentCount: 0 }, T0), true, "a minute of clock difference between here and GitHub is allowed");
   });
 
   test("S8: a marker that can't be written stops the publish and takes the just-started review back", () => {
     const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
     const { names, steps, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github({ "write-marker": () => ({ error: "permission denied" }) }));
-    assert.deepEqual(names, ["start", "write-marker", "rollback", "remove-marker-failed"], "no comment is added without the marker");
-    assert.deepEqual(steps[2].input.variables, { input: { pullRequestReviewId: "PRR_new" } });
+    assert.deepEqual(names, ["read-lock", "claim", "start", "write-marker", "check-rollback", "rollback", "remove-marker-failed"], "no comment is added without the marker");
+    assert.deepEqual(steps[5].input.variables, { input: { pullRequestReviewId: "PRR_new" } });
     assert.equal(result.failure.kind, "marker-failed");
     assert.match(result.toast.message, /nothing was posted/);
   });
@@ -509,13 +515,158 @@ describe("publish safety", () => {
     const refused = () => ({ code: 1, stdout: "", stderr: "gh: Something went wrong (HTTP 502)" });
     const ours = drive(startPublish({ confirm, facts: facts1, inspection: round1, files, now: () => T0 }),
       github({ start: refused, "check-started": () => ok(contextWith({ reviews: { nodes: [pendingNode("PRR_half", "2026-12-21T15:00:02Z", [])] } })) }));
-    assert.deepEqual(ours.names, ["start", "check-started", "rollback", "remove-marker-failed"]);
-    assert.deepEqual(ours.steps[2].input.variables, { input: { pullRequestReviewId: "PRR_half" } });
+    assert.deepEqual(ours.names, ["read-lock", "claim", "start", "check-started", "rollback", "remove-marker-failed"]);
+    assert.deepEqual(ours.steps[4].input.variables, { input: { pullRequestReviewId: "PRR_half" } });
     assert.equal(ours.result.status, "failed");
     const none = drive(startPublish({ confirm, facts: facts1, inspection: round1, files, now: () => T0 }), github({ start: refused, "check-started": () => ok(contextWith()) }));
-    assert.deepEqual(none.names, ["start", "check-started"]);
+    assert.deepEqual(none.names, ["read-lock", "claim", "start", "check-started", "release"]);
     const theirs = drive(startPublish({ confirm, facts: facts1, inspection: round1, files, now: () => T0 }),
       github({ start: refused, "check-started": () => ok(contextWith({ reviews: { nodes: [pendingNode("PRR_theirs", "2026-12-20T09:00:00Z", [])] } })) }));
     assert.ok(!theirs.names.includes("rollback"), "a pending review that isn't this run's is never deleted");
+  });
+});
+
+describe("publish guarantees after the verifier's break script", () => {
+  const T0 = "2026-12-21T15:00:00Z";
+  const later = (ms) => new Date(Date.parse(T0) + ms).toISOString();
+  const TYPED = "    indented code first\n\nsecond para   \n";
+  const badGateway = () => ({ code: 1, stdout: "", stderr: "gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)" });
+
+  test("G1: the person's comment, follow-up and summary go to GitHub byte for byte; only all-whitespace text counts as empty", () => {
+    const session = upsertComment(emptyInspectionSession(), { id: "c1", target: { view: "V1", object: "alarm" }, text: TYPED });
+    const c = confirmModel({ inspection: round1, diff: diff1, session, facts: facts1, summary: "  Looks good overall.\n" });
+    assert.equal(c.comments[0].body, TYPED, "leading indentation and trailing whitespace are the person's");
+    assert.equal(c.summary.text, "  Looks good overall.\n");
+    const { steps } = drive(startPublish({ confirm: c, facts: facts1, inspection: round1, files }), github());
+    assert.equal(steps.find((s) => s.name === "threads-1").input.variables.t0.body, TYPED, "the GraphQL variable holds the text as typed");
+    assert.equal(steps.find((s) => s.name === "submit").input.variables.input.body, "  Looks good overall.\n");
+    assert.equal(confirmModel({ inspection: round1, diff: diff1, session, facts: facts1, summary: " \n " }).summary.text, "", "a summary of only whitespace is no summary");
+    assert.equal(upsertComment(session, { id: "c1", target: {}, text: " \n\t" }).comments.length, 0, "a comment of only whitespace is removed");
+    const reply = confirmModel({ inspection: round2, diff: diff2, session: followUp(emptyInspectionSession(), "C1", TYPED), ...prepared2 });
+    assert.equal(reply.replies[0].body, TYPED);
+    assert.equal(followUp(emptyInspectionSession(), "C1", "  ").threads.C1, undefined, "a follow-up of only whitespace is withdrawn");
+  });
+
+  test("G1: an AI finding the person edited is theirs: it goes out exactly as edited, without the \"About\" prefix; unedited ones keep it", () => {
+    const symbolLevel = parseInspection(fixture("inspect-small/inspect-412.md").replace("- anchor: line alarm/listener/StatusListener.kt:41", "- anchor: symbol alarm/moment/StatusMoment.kt#nowhereToBeFound"));
+    const unedited = plannedComments(symbolLevel, diff1, keepFinding(emptyInspectionSession(), "F1"))[0];
+    assert.match(unedited.body, /^About `nowhereToBeFound`:\n\n/);
+    const edited = plannedComments(symbolLevel, diff1, editFinding(emptyInspectionSession(), "F1", "  Mine now.\n"))[0];
+    assert.deepEqual([edited.body, edited.edited], ["  Mine now.\n", true]);
+  });
+
+  test("G4: while a marker names a review, a transient error reading that review blocks calmly instead of posting everything again", () => {
+    const marker = { reviewId: "PRR_lost", runId: null, round: 1, verdict: "comment", comments: [] };
+    const answer = (step) => (step.name === "repo" ? ok(REPO) : step.name === "context" ? ok(contextWith()) : badGateway());
+    const p = drive(preparePublish({ pr: 412, marker, ghDir: "/gh" }), answer);
+    assert.equal(p.result.status, "failed");
+    assert.equal(p.result.failure.kind, "marker-unread");
+    assert.match(p.result.failure.message, /nothing was posted\. Press Publish again in a moment/);
+    const unread = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1, marker, markerReview: null });
+    assert.deepEqual([unread.outcome, unread.blockers[0].kind, unread.button.enabled], ["blocked", "marker-unread", false], "the confirm itself refuses too, whoever builds it");
+    const gone = drive(preparePublish({ pr: 412, marker, ghDir: "/gh" }), (step) => (step.name === "repo" ? ok(REPO) : step.name === "context" ? ok(contextWith())
+      : { code: 1, stdout: JSON.stringify({ data: { node: null }, errors: [{ type: "NOT_FOUND", message: "Could not resolve to a node with the global id of 'PRR_lost'" }] }), stderr: "" }));
+    assert.deepEqual([gone.result.status, gone.result.markerReview.state], ["ready", "GONE"], "GitHub saying the review doesn't exist is a positive answer: publishing may go on");
+    assert.equal(confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1, marker, markerReview: gone.result.markerReview }).outcome, "review");
+  });
+
+  test("G5: the leftover pending review is read again right before it is deleted; a comment added since keeps it", () => {
+    const marker = { reviewId: "PRR_ours", comments: [{ body: "Belongs" }], replies: [] };
+    const leftover = (bodies) => contextWith({ reviews: { nodes: [pendingNode("PRR_ours", "2026-01-01T00:00:00Z", bodies)] } });
+    const facts = prepare({ marker, context: leftover(["Belongs"]) }).result.facts;
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts, marker });
+    assert.equal(confirm.cleanup, "PRR_ours");
+    const lock = { "read-lock": () => ({ text: formatPublishingMarker(marker) }) };
+    const added = drive(startPublish({ confirm, facts, inspection: round1, files }), github({ ...lock, "check-cleanup": () => ok(leftover(["Belongs", "my own note typed on github.com"])) }));
+    assert.ok(!added.names.includes("cleanup") && !added.names.includes("start"), "nothing is deleted and nothing started");
+    assert.equal(added.result.failure.kind, "pending-review");
+    const unread = drive(startPublish({ confirm, facts, inspection: round1, files }), github({ ...lock, "check-cleanup": badGateway }));
+    assert.ok(!unread.names.includes("cleanup"), "a review that couldn't be read again is never deleted");
+    const fine = drive(startPublish({ confirm, facts, inspection: round1, files }), github({ ...lock, "check-cleanup": () => ok(leftover(["Belongs"])) }));
+    assert.equal(fine.result.status, "published");
+  });
+
+  test("G5: taking this run's own review back also reads it first, and leaves it when the person added a comment to it on github.com", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const refuse = { "threads-1": () => ({ code: 1, stdout: fixture("publish/threads-partial-failure.json"), stderr: "gh: line must be part of the diff" }) };
+    const theirs = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }),
+      github({ ...refuse, "check-rollback": () => ok(contextWith({ reviews: { nodes: [pendingNode("PRR_new", "x", ["added on github.com"])] } })) }));
+    assert.ok(!theirs.names.includes("rollback"));
+    assert.equal(theirs.result.failure.kind, "rollback-left");
+  });
+
+  test("G8: a marker written by a publish still running elsewhere (fresh, other run) refuses before anything is read or cleaned up", () => {
+    const running = { reviewId: "PRR_busy", runId: "run-other", at: T0, comments: [] };
+    assert.equal(markerIsFresh(running, later(PUBLISH_LEASE_MS - 1000)), true);
+    assert.equal(markerIsFresh(running, later(PUBLISH_LEASE_MS + 1000)), false, "a run that stopped renewing its marker is stale after the lease");
+    assert.equal(markerIsFresh({ ...running, runId: null }, T0), false, "a marker its run let go of is never fresh");
+    assert.equal(markerIsFresh(running, T0, "run-other"), false, "a run's own marker doesn't lock it out");
+    const p = drive(preparePublish({ pr: 412, marker: running, ghDir: "/gh", now: () => later(1000) }), () => { throw new Error("no call may be made"); });
+    assert.deepEqual([p.names, p.result.failure.kind, p.result.failure.title], [[], "publish-running", "A publish is already running for this pull request"]);
+  });
+
+  test("G8: the lock is checked again when the run starts: a publish that began elsewhere after the confirm opened stops this one", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const other = formatPublishingMarker({ reviewId: null, runId: "run-other", at: T0 });
+    const r = drive(startPublish({ confirm, facts: facts1, inspection: round1, files, now: () => later(2000) }), github({ "read-lock": () => ({ text: other }) }));
+    assert.deepEqual([r.names, r.result.failure.kind], [["read-lock"], "publish-running"]);
+    const stale = drive(startPublish({ confirm, facts: facts1, inspection: round1, files, now: () => later(PUBLISH_LEASE_MS + 5000) }), github({ "read-lock": () => ({ text: other }) }));
+    assert.equal(stale.result.failure.kind, "publish-changed", "a stale marker the confirm didn't see sends the person back through Publish, where the recover path handles it");
+  });
+
+  test("G8: a stale marker goes through the recover path: its review is read and, when it went out, recorded instead of posted", () => {
+    const marker = { reviewId: "PRR_lost", runId: "run-dead", at: T0, round: 1, verdict: "comment", comments: [] };
+    const p = drive(preparePublish({ pr: 412, marker, ghDir: "/gh", now: () => later(PUBLISH_LEASE_MS + 1000) }), (step) => (step.name === "repo" ? ok(REPO) : step.name === "context" ? ok(contextWith())
+      : ok({ data: { node: { id: "PRR_lost", state: "COMMENTED", url: "https://github.com/acme/alarms/pull/412#pullrequestreview-1" } } })));
+    assert.ok(p.names.includes("marker-review"));
+    assert.equal(confirmModel({ inspection: round1, diff: diff1, session: kept, facts: p.result.facts, marker, markerReview: p.result.markerReview }).outcome, "recover");
+  });
+
+  test("G8: a run that claimed the pull request and failed lets go of it, so the next press isn't told a publish is running", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const { steps, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github({ start: badGateway, "check-started": () => ok(contextWith()) }));
+    assert.equal(result.failure.kind, "github");
+    assert.deepEqual([steps.at(-1).name, steps.at(-1).kind], ["release", "remove"], "a claim that names no review is removed");
+    assert.ok(steps.filter((s) => s.kind === "gh" && s.name !== "read-lock").every((s) => JSON.parse(s.lease.text).runId), "every gh call renews the claim while the run holds it");
+  });
+
+  test("leftover detection: an empty pending review created after a dead run last wrote its marker is that run's", () => {
+    const claim = { reviewId: null, runId: "run-dead", at: T0 };
+    assert.equal(leftoverOfMarker({ id: "PRR_x", createdAt: later(500), comments: [], commentCount: 0 }, claim), true);
+    assert.equal(leftoverOfMarker({ id: "PRR_x", createdAt: later(500), comments: [{ body: "mine" }], commentCount: 1 }, claim), false, "one with a comment may be the person's");
+    assert.equal(leftoverOfMarker({ id: "PRR_x", createdAt: "2026-12-20T09:00:00Z", comments: [], commentCount: 0 }, claim), false, "one from before is the person's");
+  });
+
+  test("a rollback that fails says the truth: with no marker kept, the person discards the review on github.com, with the link", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const { result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github({ "write-marker": () => ({ error: "permission denied" }), rollback: badGateway }));
+    assert.equal(result.failure.kind, "rollback-failed");
+    assert.doesNotMatch(result.failure.message, /next publish removes it/, "no marker names that review, so nothing would remove it");
+    assert.match(result.failure.message, /discard the pending review/);
+    assert.equal(result.failure.url, facts1.pr.url);
+    const kept2 = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github({ "threads-1": badGateway, rollback: badGateway }));
+    assert.match(kept2.result.failure.message, /the next publish removes it/, "with the marker written, the next publish does clean it up");
+  });
+
+  test("a published record that doesn't read back whole is never rewritten: publishing and recording are blocked with what to do", () => {
+    const whole = formatPublishedRecord(parsePublishedRecord(fixture("publish/published-round1.md")));
+    assert.equal(publishedRecordIsComplete(whole), true);
+    assert.equal(publishedRecordIsComplete(null), true, "no record yet is fine");
+    assert.equal(publishedRecordIsComplete(whole.slice(0, Math.floor(whole.length * 0.6))), false, "cut off mid-write");
+    assert.equal(publishedRecordIsComplete(""), false, "an empty file lost everything");
+    assert.equal(publishedRecordIsComplete(formatPublishedRecord(parsePublishedRecord(whole), { end: false })), true, "a record written before the end line existed still counts when it reads back exactly");
+    const c = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1, recordDamaged: true, backup: ".architect/inspect-412.published.md.bak" });
+    assert.deepEqual([c.outcome, c.blockers[0].kind, c.button.enabled], ["blocked", "record-damaged", false]);
+    assert.match(c.blockers[0].message, /inspect-412\.published\.md\.bak/);
+    const recover = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1, marker: { reviewId: "PRR_lost" }, markerReview: { id: "PRR_lost", state: "COMMENTED" }, recordDamaged: true });
+    assert.equal(recover.outcome, "blocked", "recording into a cut-off record would drop earlier rounds too");
+    const run = startPublish({ confirm: confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 }), facts: facts1, inspection: round1, files, recordDamaged: true });
+    assert.equal(nextStep(run), null, "the machine refuses as well, before any call");
+  });
+
+  test("a kept finding already in the record is reported once and its ids are handed back, so the tab marks it published", () => {
+    const posted = drive(startPublish({ confirm: confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 }), facts: facts1, inspection: round1, files }), github()).result;
+    const again = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1, record: parsePublishedRecord(posted.record.text) });
+    assert.deepEqual(again.alreadyPosted, [{ source: "finding", id: "F1" }, { source: "finding", id: "F3" }, { source: "comment", id: "c1" }]);
   });
 });

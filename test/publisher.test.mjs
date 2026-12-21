@@ -34,12 +34,18 @@ function world(over = {}) {
     }
     if (name === "submit") return ok({ data: { submitPullRequestReview: { pullRequestReview: { id: "PRR_new", state: "COMMENTED", url: "https://github.com/acme/alarms/pull/412#pullrequestreview-9" } } } });
     if (name.startsWith("read-back")) return ok({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
+    if (name === "check-rollback") {
+      const ctx = JSON.parse(fixture("publish/context.json"));
+      ctx.data.repository.pullRequest.reviews = { nodes: [{ id: "PRR_new", createdAt: "x", comments: { totalCount: posted.length, nodes: posted.map((p) => ({ body: p.body, path: p.path })) } }] };
+      return ok(ctx);
+    }
     if (name === "rollback") return ok({ data: { deletePullRequestReview: { pullRequestReview: { id: "PRR_new" } } } });
     if (name === "check-submit") return ok({ data: { node: { id: "PRR_new", state: "PENDING" } } });
     throw new Error("unexpected gh call " + name);
   };
   const io = {
     exec,
+    readFile: async (path) => files.get(path) ?? null,
     writeFile: async (path, text) => { files.set(path, text); },
     removeFile: async (path) => { removed.push(path); files.delete(path); },
   };

@@ -29,10 +29,11 @@ describe("findings", () => {
     assert.equal(findingDecision(resetFinding(keepFinding(fresh, "F2"), "F2"), F2).state, "dismissed");
   });
 
-  test("editing a finding keeps it with the person's text; clearing the edit goes back to the agent's text, still kept", () => {
+  test("editing a finding keeps it with the person's text exactly as typed; clearing the edit goes back to the agent's text, still kept", () => {
     const edited = editFinding(fresh, "F1", "  Please keep failed changes in a dead-letter store. ");
-    assert.deepEqual(findingDecision(edited, F1), { state: "kept", text: "Please keep failed changes in a dead-letter store.", edited: true, byAgent: false });
+    assert.deepEqual(findingDecision(edited, F1), { state: "kept", text: "  Please keep failed changes in a dead-letter store. ", edited: true, byAgent: false }, "G1: the edit is the person's own text, so its whitespace goes to GitHub as typed");
     assert.deepEqual(findingDecision(editFinding(edited, "F1", ""), F1), { state: "kept", text: F1.body, edited: false, byAgent: false });
+    assert.deepEqual(findingDecision(editFinding(edited, "F1", " \n "), F1).text, F1.body, "only an all-whitespace edit counts as empty");
   });
 
   test("groups: unsure first because it asks for judgement, then real ones; not-real ones collapse into their own group", () => {

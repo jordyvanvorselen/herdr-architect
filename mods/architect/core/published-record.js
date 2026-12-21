@@ -11,18 +11,45 @@ export function formatPublishingMarker(marker) {
   return JSON.stringify(marker, null, 2) + "\n";
 }
 
-/** Reads a marker: its JSON, or a bare review id. Null when there is none or it names no review. */
+/**
+ * Reads a marker: its JSON, or a bare review id. Null when there is none or it names neither a review nor a run. A marker
+ * written while a publish claims the pull request carries the run's `runId` and `at` (when it was last written), even
+ * before GitHub gave the review an id.
+ */
 export function parsePublishingMarker(text) {
   const raw = String(text ?? "").trim();
   if (!raw) return null;
   try {
     const data = JSON.parse(raw);
-    return data && typeof data === "object" && typeof data.reviewId === "string" && data.reviewId ? data : null;
+    if (!data || typeof data !== "object") return null;
+    const review = typeof data.reviewId === "string" && data.reviewId;
+    const run = typeof data.runId === "string" && data.runId;
+    return review || run ? { ...data, reviewId: review || null } : null;
   } catch {
     const id = /^(PRR_\S+)$/.exec(raw.split("\n")[0].trim());
     return id ? { reviewId: id[1] } : null;
   }
 }
+
+/**
+ * How long a marker's run counts as still going after it last wrote the marker. Every gh call of a run times out after a
+ * minute and the run rewrites the marker before each one, so the marker of a run that is still going is never older.
+ */
+export const PUBLISH_LEASE_MS = 3 * 60 * 1000;
+
+/**
+ * Whether a marker belongs to a publish that is still running somewhere else (another tab or window): it names a run other
+ * than `runId` and was written less than PUBLISH_LEASE_MS before `now`. A marker whose run ended (failed, or Herdr closed
+ * during it and the lease ran out) is stale: it goes through the recover path instead.
+ */
+export function markerIsFresh(marker, now, runId = null) {
+  if (!marker?.runId || marker.runId === runId) return false;
+  const at = Date.parse(marker.at ?? ""), current = Date.parse(now ?? "");
+  if (Number.isNaN(at) || Number.isNaN(current)) return false;
+  return current - at < PUBLISH_LEASE_MS;
+}
+
+const RECORD_END = "<!-- end of the published record -->";
 
 const ENTRY_FIELDS = Object.freeze(["thread", "anchor", "object", "round", "author", "placement", "source", "url", "reply-to", "resolved"]);
 
@@ -40,7 +67,7 @@ function oneLine(value) {
  * Comment entries use the inspection's "## Published" format: the agent copies one over as it is and adds verdict, reply and
  * actual; the parser there reads the extra fields (round, author, placement…) as data.
  */
-export function formatPublishedRecord(record) {
+export function formatPublishedRecord(record, { end = true } = {}) {
   const out = [`# Published review of PR #${record.pr ?? "?"}`, ""];
   const head = [record.repo ? `Repository: ${record.repo}` : null, `Rounds: ${new Set(record.reviews.map((r) => r.round)).size}`].filter(Boolean);
   out.push("> " + head.join(" · "), "", "Written by the Inspection tab after each publish. Comments are as posted; the thread ids are GitHub's.", "", "## Reviews", "");
@@ -56,7 +83,21 @@ export function formatPublishedRecord(record) {
     for (const key of ENTRY_FIELDS) if (fields[key] !== null && fields[key] !== undefined && fields[key] !== "") out.push(`- ${key}: ${oneLine(fields[key])}`);
     out.push(quote(e.text));
   }
+  if (end) out.push("", RECORD_END);
   return out.join("\n") + "\n";
+}
+
+/**
+ * Whether a published record's text is whole, so it may be rewritten without losing earlier rounds: it ends with the end
+ * line the tab writes, or (written before that line existed) it reads back to exactly the same text. No file (null) is
+ * whole; an empty file or one cut off mid-write is not.
+ */
+export function publishedRecordIsComplete(text) {
+  if (text === null || text === undefined) return true;
+  const raw = String(text).replace(/\r\n?/g, "\n");
+  if (!raw.trim()) return false;
+  if (raw.trimEnd().endsWith(RECORD_END)) return true;
+  return formatPublishedRecord(parsePublishedRecord(raw), { end: false }) === raw;
 }
 
 function entryNumber(id) {

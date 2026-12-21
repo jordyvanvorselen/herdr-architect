@@ -13,17 +13,17 @@ import { shortHash } from "../core/render.js";
 import {
   parseInspectionSession, parseSession, bumpRound, baseRound, pruneInspectionDraft, findingDecision, keepFinding, dismissFinding, editFinding,
   upsertComment, removeComment, toggleSeen, publishState, recordPublish, defaultVerdict, setResolve, threadDecision, followUp, acceptThread, letGo,
-  clearThread, adoptRound, sessionKind, REVIEW_VERDICTS,
+  clearThread, adoptRound, sessionKind, markAlreadyPosted, REVIEW_VERDICTS,
 } from "../core/session.js";
 import { driftColumn, publishedColumn, publishedObject, planApproval } from "../core/claims.js";
 import { objectBadges, findingsColumn, stepFinding, viewIndexForObject, landing } from "../core/inspection-view.js";
 import { preparePublish, startPublish, foldText } from "../core/publish.js";
 import { failure } from "../core/github.js";
-import { parsePublishingMarker, parsePublishedRecord } from "../core/published-record.js";
+import { parsePublishingMarker, parsePublishedRecord, publishedRecordIsComplete } from "../core/published-record.js";
 import { DATA_ROOT, ensureDir, readText, writeText } from "./files.js";
 import { compileView } from "./pipeline.js";
 import { stash, post } from "./bus.js";
-import { runProgram, publishFiles, confirmWith, stillAsConfirmed, PublishGate } from "./publisher.js";
+import { runProgram, publishFiles, confirmWith, confirmBaseFrom, stillAsConfirmed, PublishGate } from "./publisher.js";
 import { renderInspectionTab } from "./inspection-layout.js";
 import { fakeGh, fakeGhWanted } from "./fake-gh.js";
 import { VERDICT_TONES } from "./cards.js";
@@ -120,6 +120,7 @@ export class InspectionTab extends PlanTab {
     this.pr = this.plan.pr ?? prFromPath(this.planPath);
     this.diffMap = diffText ? parseDiff(diffText) : null;
     this.record = recordText ? parsePublishedRecord(recordText) : null;
+    this.recordDamaged = !publishedRecordIsComplete(recordText);
     this.status = "ready";
     this.viewIndex = Math.max(0, Math.min(this.viewIndex, this.plan.views.length - 1));
     if (this.selectedFinding && !this.plan.findings.some((f) => f.id === this.selectedFinding)) this.selectedFinding = null;
@@ -569,13 +570,22 @@ export class InspectionTab extends PlanTab {
     const readInput = async (args) => JSON.parse((await readText(args[args.indexOf("--input") + 1])) ?? "null");
     return {
       exec: fake ? (cmd, args) => fake(cmd, args, { readInput }) : (cmd, args, { timeout } = {}) => exec(cmd, args, { cwd: this.cwd, timeout }),
+      readFile: (path) => readText(path),
       writeFile: async (path, text) => {
         if (path.startsWith(home)) return writeText(path, text);
-        // Files in the worktree (.architect/…) go through cp: the mod writes under the app folder only.
-        const tmp = this.dataDir + "/outgoing.tmp";
+        // Files in the worktree (.architect/…) go through cp: the mod writes under the app folder only. They are copied next
+        // to their target and renamed over it, so a crash never leaves a half-written marker or published record.
+        const tmp = `${this.dataDir}/outgoing-${Math.random().toString(36).slice(2, 10)}.tmp`;
         await writeText(tmp, text);
-        const r = await exec("cp", [tmp, path]);
-        if (r.code !== 0) throw new Error((r.stderr || "cp failed").trim());
+        try {
+          const part = path + ".part";
+          const r = await exec("cp", [tmp, part]);
+          if (r.code !== 0) throw new Error((r.stderr || "cp failed").trim());
+          const m = await exec("mv", ["-f", part, path]);
+          if (m.code !== 0) throw new Error((m.stderr || "mv failed").trim());
+        } finally {
+          exec("rm", ["-f", tmp]).catch(() => {});
+        }
       },
       removeFile: async (path) => { await exec("rm", ["-f", path]); },
     };
@@ -583,7 +593,47 @@ export class InspectionTab extends PlanTab {
 
   confirmBase() {
     const p = this.prepared ?? {};
-    return { inspection: this.plan, diff: this.diffMap, session: this.session, facts: p.facts ?? null, threads: p.threads ?? null, marker: p.marker ?? null, markerReview: p.markerReview ?? null, record: this.record };
+    return {
+      inspection: this.plan, diff: this.diffMap, session: this.session, facts: p.facts ?? null, threads: p.threads ?? null, marker: p.marker ?? null,
+      markerReview: p.markerReview ?? null, record: this.record, recordDamaged: !!this.recordDamaged, backup: p.backup ?? null,
+    };
+  }
+
+  /** The inspection, stored diff, published record and draft as the files hold them now. */
+  async readFromDisk() {
+    const [inspection, diff, record, session] = await Promise.all([readText(this.planPath), readText(this.diffPath), readText(this.files.published), this.readSessionText()]);
+    return { inspection, diff, record, session };
+  }
+
+  /**
+   * A published record that doesn't read back whole is never rewritten: a copy is kept next to it (once per content) for the
+   * message to point at. Returns that copy's path, or null.
+   */
+  async backUpDamagedRecord(text) {
+    if (text == null || publishedRecordIsComplete(text)) return null;
+    const io = this.io();
+    for (const path of [this.files.published + ".bak", `${this.files.published}.${Date.now()}.bak`]) {
+      const existing = await readText(path);
+      if (existing === text) return path;
+      if (existing != null) continue;
+      try { await io.writeFile(path, text); return path; } catch { return null; }
+    }
+    return null;
+  }
+
+  /**
+   * Kept findings and comments the published record shows already went out this round are marked published, once, with
+   * a strip saying so, instead of a warning on every confirm.
+   */
+  async settleAlreadyPosted() {
+    const model = confirmWith(this.confirmBase()).model;
+    if (!model.alreadyPosted?.length) return;
+    const findings = model.alreadyPosted.filter((c) => c.source === "finding").map((c) => c.id);
+    const commentIds = model.alreadyPosted.filter((c) => c.source === "comment").map((c) => c.id);
+    this.session = markAlreadyPosted(this.session, { findings, commentIds, hash: shortHash(this.text) });
+    try { await this.saveSession(); } catch { /* the next publish records them again */ }
+    const n = model.alreadyPosted.length;
+    this.notice = { kind: "warning", title: "Already on GitHub", message: `${n === 1 ? "1 comment was" : `${n} comments were`} already posted in round ${model.round} (see the published record), so ${n === 1 ? "it is" : "they are"} marked published and not posted again.` };
   }
 
   fail(f, cx) {
@@ -613,7 +663,11 @@ export class InspectionTab extends PlanTab {
         if (run.result.status !== "ready") { this.phase = null; this.fail(run.result.failure, cx); return; }
         this.facts = run.result.facts;
         this.knownThreads = run.result.threads ?? null;
-        this.prepared = { facts: run.result.facts, threads: run.result.threads, markerReview: run.result.markerReview, marker };
+        const recordText = await readText(this.files.published);
+        this.recordDamaged = !publishedRecordIsComplete(recordText);
+        const backup = await this.backUpDamagedRecord(recordText);
+        this.prepared = { facts: run.result.facts, threads: run.result.threads, markerReview: run.result.markerReview, marker, backup };
+        await this.settleAlreadyPosted();
         this.openConfirm(initial);
       } catch (e) {
         this.phase = null;
@@ -645,12 +699,17 @@ export class InspectionTab extends PlanTab {
     let session = msg.verdict ? { ...this.session, verdict: msg.verdict === defaultVerdict(this.plan, this.session) ? null : msg.verdict } : this.session;
     for (const [id, on] of Object.entries(msg.resolves ?? {})) session = setResolve(session, id, on);
     this.session = session;
-    try { await this.saveSession(); } catch { /* the run saves the draft again once the review is out */ }
-    const text = this.text;
+    let saved = true;
+    try { await this.saveSession(); } catch { saved = false; /* the run saves the draft again once the review is out */ }
     const choices = { verdict: msg.verdict ?? null, summary: msg.summary ?? "", resolves: msg.resolves ?? {} };
-    const { model } = confirmWith(this.confirmBase(), choices);
-    // What is posted must be what the person saw: anything that changed since (the file, a popup, a tick) sends them back.
-    if (!stillAsConfirmed(this.confirmBase(), choices, msg.fingerprint)) {
+    // What is posted must be what the person saw, compared with the files as they are now: the tab's watcher reloads a
+    // moment after a write, so its memory can lag. Anything that changed (the file, the diff, the record, the draft, a popup,
+    // a tick) sends them back.
+    const disk = await this.readFromDisk();
+    const base = confirmBaseFrom(saved ? disk : { ...disk, session: null }, this.prepared, { fallbackSession: this.session });
+    const text = disk.inspection;
+    const { model } = confirmWith(base, choices);
+    if (!base.inspection || !stillAsConfirmed(base, choices, msg.fingerprint)) {
       this.gate.end();
       this.phase = null;
       const f = failure("inspection-changed");
@@ -670,7 +729,6 @@ export class InspectionTab extends PlanTab {
     cx.notify();
     const round = this.session.round;
     try {
-      const previous = parsePublishedRecord(await readText(this.files.published));
       const io = this.io();
       // The run saves the draft itself, after the record and before the marker goes, so a crash never posts twice.
       io.saveSession = async (outcome) => {
@@ -678,7 +736,7 @@ export class InspectionTab extends PlanTab {
         await this.saveSession();
       };
       const run = await runProgram(
-        startPublish({ confirm: model, facts: this.prepared.facts, inspection: this.plan, files: this.files, previous, ghDir: this.ghDir }),
+        startPublish({ confirm: model, facts: this.prepared.facts, inspection: base.inspection, files: this.files, previous: base.record, recordDamaged: base.recordDamaged, ghDir: this.ghDir }),
         io, { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
       const r = run.result;
       if (r.status === "failed") { this.fail(r.failure, cx); return; }

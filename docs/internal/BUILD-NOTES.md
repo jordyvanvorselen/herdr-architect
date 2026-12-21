@@ -474,3 +474,53 @@ example with each drift once; the Plan tab on csv-export. Nothing was posted to 
 - Not exercised with real input: Enter/⌘↵ in the confirm, "Show all" clicks, real gh. MANUAL-TEST.md I27–I33 and
   "Before the first real publish" (M1–M12, M3b, S3) list what a person must check.
 - The record-write and draft-save failure paths are covered by tests only.
+
+## Inspections: publish guarantees after the verifier's break script
+
+What exists now: every item the break script showed (G1, G3, G4, G5, G8 and three regressions) is fixed in core with a test
+named after its guarantee (`test/publish.test.mjs` "publish guarantees after the verifier's break script",
+`test/publish-faults.test.mjs`), plus a small simulated GitHub (`test/publish-sim.mjs`) that plays whole publishes the way
+the tab does. 519 tests pass; `herdr-app check mods/architect` passes. Every claim was checked in the code first; all were right.
+
+### Decisions taken
+
+- **The marker is the lock.** Runs start with `read-lock` (a new `read` step kind, executed by `io.readFile`) and `claim`
+  (the marker with `runId` and `at`, keeping the earlier marker's content). Every gh step of a claimed run carries a `lease`
+  (the marker with a fresh `at`) that the executor writes before the call. Fresh = other run id and `at` less than
+  `PUBLISH_LEASE_MS` (3 min, three times the gh timeout) ago. Fresh refuses in prepare (no gh call) and in `read-lock`;
+  a marker different from the one the confirm saw refuses with "publish-changed". Failed runs `release` (drop the run id;
+  remove a marker naming no review), and so does a successful run whose marker can't be removed, so the person is never
+  locked out by their own tab. Resolve-only runs read the lock but don't claim. Trade-off taken: right after a crash,
+  Publish waits up to 3 minutes, and says so.
+- **G4**: `marker-review` must be positively read: a state, or `NOT_FOUND` (`saysNodeIsGone`, recorded as state `GONE`).
+  Anything else fails with "marker-unread" (actionable kinds like signed-out keep their own message); `confirmModel` also
+  blocks on a marker with an unread review.
+- **G5**: `check-cleanup` and `check-rollback` re-read the pending review (CONTEXT_QUERY) right before `cleanup`/`rollback`.
+  `leftoverOfMarker` also accepts an empty pending review newer than a dead run's marker (a run killed between `start`
+  and `write-marker`). This run's own review is kept when it holds a comment the run didn't add (new failure "rollback-left").
+- **G1**: `upsertComment`, `editFinding` and `followUp` keep text as typed; `postedBody` trims AI text only; an edited
+  finding's body has no prefix; the summary keeps its whitespace. The confirm and `foldText` show text untrimmed at the start
+  of the first line. Plan reviews are unchanged (review.js still quotes trimmed text).
+- **G3**: `confirmBaseFrom(texts, prepared)` (ui/publisher.js) builds the confirm's inputs from the files; the tab reads the
+  inspection, diff, record and saved draft before comparing fingerprints and runs on that base.
+- **Regressions**: "rollback-failed" says "the next publish removes it" only when the marker was written, else gives the
+  github.com steps and link. Worktree writes are cp to `<path>.part` + `mv`. The record ends with
+  `<!-- end of the published record -->`; `publishedRecordIsComplete` accepts that or an exact legacy round-trip; a damaged
+  one blocks the confirm and the machine ("record-damaged"), and the tab keeps a `.bak`. Kept findings and comments the
+  record already holds are marked published once (`markAlreadyPosted`) when the confirm opens, with a strip.
+- ui/fake-gh.js answers `check-cleanup`/`check-rollback` so the debug route's failure paths still read naturally.
+
+### How it was verified
+
+The fault table: for both "round 1" and "after a crash left a pending review", every step of the run is killed, or its gh
+call fails before or after GitHub applied it (502, timeout), or its file write fails; then Publish is pressed until nothing is
+left. After every press no body is on a submitted review twice; at the end each is there exactly once, with no pending review
+and no marker. Mutating the marker-review tolerance or the lock check makes the tests fail. The verifier's break.mjs predates
+the `readFile` io and the lock step, so its checks were moved into the suite instead of being rerun as is.
+
+### Open
+
+- Not run against real GitHub or in a live tab: the lock between two tabs, the atomic `mv` in the worktree and the `.bak`
+  (MANUAL-TEST.md G1, G5, G8 and the updated M3).
+- GitHub's exact error for deleting a submitted review is assumed, not observed (the run fails safely either way).
+- A two-tab race within the few milliseconds between `read-lock` and `claim` is not excluded (no atomic create in the io).

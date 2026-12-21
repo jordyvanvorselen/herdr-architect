@@ -104,7 +104,7 @@ export class ConfirmPublish {
   fullText(t, key, text) {
     const open = this.open.has(key);
     const fold = foldText(text);
-    const lines = open || !fold.more ? String(text ?? "").replace(/\r\n?/g, "\n").trim().split("\n") : fold.lines;
+    const lines = open || !fold.more ? String(text ?? "").replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "").split("\n") : fold.lines;
     const body = v_flex().gap(0).text_size(12).line_height(1.45).text_color(t.foreground)
       .children(lines.map((l) => (l.trim() ? div().child(l) : div().h(8))));
     if (!fold.more) return body;

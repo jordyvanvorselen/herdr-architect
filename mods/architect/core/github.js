@@ -251,6 +251,15 @@ export function readSubmittedReview(read) {
   return r ? { id: r.id, state: r.state, url: r.url ?? null } : null;
 }
 
+/**
+ * Whether GitHub answered that a node (a review read or deleted by id) doesn't exist: a positive answer, unlike a failure
+ * to ask. `read` is readGh's result.
+ */
+export function saysNodeIsGone(read) {
+  if (read.ok) return !read.data?.node;
+  return read.errors.some((e) => e.type === "NOT_FOUND") || /could not resolve to a node/i.test(read.message);
+}
+
 /** {id, state, url} of a review read by id; null when GitHub no longer has it. */
 export function readReviewState(read) {
   const r = read.data?.node;
@@ -317,9 +326,16 @@ const FAILURES = Object.freeze({
   "nowhere": (ctx) => ({ title: "A comment has nowhere to land", message: `${ctx.comment ?? "A comment"} names no file this PR changes. Pick a file in the comment popup.` }),
   "needs-summary": () => ({ title: "Say what to change", message: "Request changes needs a comment or a summary line saying what to change. Add one, or choose Comment." }),
   "already-published": (ctx) => ({ title: "Your last publish did go out", message: `The review architect started earlier on ${prName(ctx)} was posted, but Herdr closed before it was recorded. Publishing again would post the same comments twice. Record it to bring the tab up to date.`, url: ctx.url ?? null }),
-  "marker-failed": (ctx) => ({ title: "Couldn't start publishing safely", message: `Architect couldn't write ${ctx.path ?? "its in-progress note"}${ctx.detail ? ` (${ctx.detail})` : ""}, which lets it recover if Herdr closes mid-publish. The review was taken back; nothing was posted. Check that the .architect folder can be written, then press Publish again.` }),
+  "marker-failed": (ctx) => ({ title: "Couldn't start publishing safely", message: `Architect couldn't write ${ctx.path ?? "its in-progress note"}${ctx.detail ? ` (${ctx.detail})` : ""}, which lets it recover if Herdr closes mid-publish. ${ctx.started === false ? "Nothing was started on GitHub" : "The review was taken back; nothing was posted"}. Check that the .architect folder can be written, then press Publish again.` }),
+  "marker-unread": (ctx) => ({ title: "Couldn't check your earlier publish", message: `A publish of ${prName(ctx)} didn't finish earlier, and GitHub couldn't say whether its review went out${ctx.detail ? ` (${ctx.detail.replace(/\.$/, "")})` : ""}. Publishing without knowing could post the same comments twice, so nothing was posted. Press Publish again in a moment.`, url: ctx.url ?? null }),
+  "publish-running": (ctx) => ({ title: "A publish is already running for this pull request", message: `Another tab or window is publishing a review of ${prName(ctx)} right now, so nothing was posted from here. Wait for it to finish, then press Publish again if anything is left. If Herdr closed during that publish, this clears by itself within ${ctx.minutes ?? 3} minutes.` }),
+  "publish-changed": (ctx) => ({ title: "Another publish changed things meanwhile", message: `A publish of ${prName(ctx)} started or ended elsewhere while this confirm was open, so nothing was posted. Press Publish again to see where things stand.` }),
+  "record-damaged": (ctx) => ({ title: "The published record looks cut off", message: `${ctx.path ?? "The published record"} doesn't end the way the Inspection tab writes it, so rewriting it could lose earlier rounds. Nothing was posted and the file is left as it is${ctx.backup ? `; a copy is kept at ${ctx.backup}` : ""}. Restore it (from that copy, git or your editor's history), or delete it to start the record over, then press Publish again.` }),
+  "rollback-left": (ctx) => ({ title: "Publishing failed", message: `${ctx.cause ?? "Something failed."} The unsubmitted review on ${prName(ctx)} now also holds a comment that Architect didn't write (added on github.com), so it was left alone. Submit or discard it there, then press Publish again.`, url: ctx.url ?? null }),
   "inspection-changed": () => ({ title: "The inspection changed", message: "The inspection changed while this was open. Review it again." }),
-  "rollback-failed": (ctx) => ({ title: "Publishing failed", message: `${ctx.cause ?? "Something failed."} An unsubmitted review is left on GitHub; only you can see it, and the next publish removes it.` }),
+  "rollback-failed": (ctx) => ({ title: "Publishing failed", message: ctx.markerKept
+    ? `${ctx.cause ?? "Something failed."} An unsubmitted review is left on GitHub; only you can see it, and the next publish removes it.`
+    : `${ctx.cause ?? "Something failed."} An unsubmitted review is left on GitHub; only you can see it. Open ${prName(ctx)}, go to Files changed and discard the pending review (Review changes, then Cancel review), then press Publish again.`, url: ctx.url ?? null }),
   "submit-unknown": (ctx) => ({ title: "Not sure the review went out", message: `GitHub didn't confirm the review and couldn't be asked again. Open ${prName(ctx)} on GitHub to look; pressing Publish again cleans up if it didn't go out.`, url: ctx.url ?? null }),
   github: (ctx) => ({ title: "GitHub refused", message: `${ctx.detail ? ctx.detail.replace(/\.?$/, ".") : "GitHub returned an error."} Nothing was posted; press Publish again, or check ${prName(ctx)} on GitHub.`, url: ctx.url ?? null }),
 });

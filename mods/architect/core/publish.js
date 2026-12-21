@@ -8,9 +8,9 @@ import { describePlacement, formatAnchor } from "./placement.js";
 import {
   CONTEXT_QUERY, THREADS_QUERY, START_REVIEW_MUTATION, SUBMIT_REVIEW_MUTATION, REVIEW_STATE_QUERY, DELETE_REVIEW_MUTATION,
   ALIASES_PER_CALL, aliasedMutation, graphqlStep, repoStep, readGh, readRepo, readContext, readThreadsPage,
-  readStartedReview, readSubmittedReview, readReviewState, readAliased, looksLikeLineRefusal, failure,
+  readStartedReview, readSubmittedReview, readReviewState, readAliased, looksLikeLineRefusal, saysNodeIsGone, failure,
 } from "./github.js";
-import { formatPublishingMarker, formatPublishedRecord, nextEntryId } from "./published-record.js";
+import { formatPublishingMarker, formatPublishedRecord, nextEntryId, parsePublishingMarker, markerIsFresh, PUBLISH_LEASE_MS } from "./published-record.js";
 
 export const VERDICT_LABELS = Object.freeze({ approve: "Approve", comment: "Comment", "request-changes": "Request changes" });
 const GRAPHQL_EVENTS = Object.freeze({ approve: "APPROVE", comment: "COMMENT", "request-changes": "REQUEST_CHANGES" });
@@ -43,12 +43,13 @@ function symbolName(symbol) {
 
 /**
  * The text exactly as GitHub gets it. An AI finding about a symbol whose declaration is not in the diff lands file-level, so
- * its text names the symbol first, unless it already does. The person's own text is never changed (`author: "yours"`):
- * the confirm and the comment popup say where it lands instead.
+ * its text names the symbol first, unless it already does. The person's own text (`author: "yours"`, which includes an AI
+ * finding they edited) goes out byte for byte as typed: the confirm and the comment popup say where it lands instead.
  */
 export function postedBody(text, placement, { author = "AI" } = {}) {
+  if (author !== "AI") return String(text ?? "");
   const body = String(text ?? "").trim();
-  if (author !== "AI" || placement?.kind !== "file" || !placement.symbol) return body;
+  if (placement?.kind !== "file" || !placement.symbol) return body;
   const name = symbolName(placement.symbol);
   return body.includes(name) ? body : `About ` + "`" + name + "`" + `:\n\n${body}`;
 }
@@ -89,7 +90,7 @@ export function plannedComments(inspection, diff, session) {
     out.push({
       key: finding.id, source: "finding", id: finding.id, author: "AI", edited: decision.edited,
       target: `${finding.id}: ${finding.title}`, object: finding.object, anchor: anchor?.text ?? (anchor ? formatAnchor(anchor) : null),
-      text: decision.text, body: postedBody(decision.text, placement, { author: "AI" }), placement, where: landing(placement), note: downgradeNote(placement),
+      text: decision.text, body: postedBody(decision.text, placement, { author: decision.edited ? "yours" : "AI" }), placement, where: landing(placement), note: downgradeNote(placement),
     });
   }
   for (const c of session.comments) {
@@ -140,7 +141,7 @@ function plannedReplies(inspection, session, threads, ctx) {
  * much is hidden: {lines: [string], more: "12 more lines" | "1400 more characters" | null}. Short texts show whole.
  */
 export function foldText(text, { lines = 8, width = 90 } = {}) {
-  const all = String(text ?? "").replace(/\r\n?/g, "\n").trim().split("\n");
+  const all = String(text ?? "").replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "").split("\n");
   const height = (l) => Math.max(1, Math.ceil(l.length / width));
   if (all.reduce((n, l) => n + height(l), 0) <= lines + 2) return { lines: all, more: null };
   const shown = [];
@@ -180,6 +181,17 @@ export function onlyMarkersComments(pending, marker) {
     ours.splice(i, 1);
   }
   return true;
+}
+
+/**
+ * Whether a pending review found on GitHub is what an earlier, unfinished publish (its marker) left there, so it may be
+ * removed: the review the marker names holding only the marker's comments, or (a run that stopped before it could note the
+ * review's id) an empty review created after that run last wrote its marker.
+ */
+export function leftoverOfMarker(pending, marker) {
+  if (!pending?.id || !marker) return false;
+  if (marker.reviewId === pending.id) return onlyMarkersComments(pending, marker);
+  return startedByThisRun(pending, marker.at ?? marker.startedAt);
 }
 
 /**
@@ -265,7 +277,7 @@ export function reviewCommit(inspection, facts, ctx = {}) {
  * Returns {pr, repo, url, round, title, outcome: "review"|"resolve-only"|"nothing"|"recover"|"blocked", blockers, warnings,
  * verdicts, verdict, comments, replies, resolves, summary, commit, cleanup, counts, heading, note, button: {label, enabled}}.
  */
-export function confirmModel({ inspection, diff, session, facts = null, threads = null, marker = null, markerReview = null, summary = "", record = null }) {
+export function confirmModel({ inspection, diff, session, facts = null, threads = null, marker = null, markerReview = null, summary = "", record = null, recordDamaged = false, backup = null }) {
   const pr = facts?.pr?.number ?? inspection.pr ?? null;
   const repo = facts?.repo?.nameWithOwner ?? null;
   const url = facts?.pr?.url ?? null;
@@ -280,14 +292,17 @@ export function confirmModel({ inspection, diff, session, facts = null, threads 
 
   let cleanup = null;
   const pending = facts?.pending ?? null;
-  if (pending && marker?.reviewId === pending.id && onlyMarkersComments(pending, marker)) cleanup = pending.id;
+  if (pending && leftoverOfMarker(pending, marker)) cleanup = pending.id;
   else if (pending) blockers.push(failure("pending-review", ctx));
-  const recover = !!(marker && !pending && markerReview && markerReview.state !== "PENDING");
+  // While a marker names a review, publishing waits until GitHub has said what became of it: unread could mean it went out.
+  if (marker?.reviewId && pending?.id !== marker.reviewId && !markerReview) blockers.push(failure("marker-unread", ctx));
+  const recover = !!(marker && !pending && markerReview && !["PENDING", "GONE"].includes(markerReview.state));
 
   const hasDiff = !!diff?.files?.length;
   const earlier = postedThisRound(record, round);
   const planned = plannedComments(inspection, diff, session);
   const comments = planned.filter((c) => !earlier.some((e) => e.kind === "comment" && sameText(e.text, c.body) && (!e.placement || !c.placement?.path || e.placement.includes(c.placement.path))));
+  const alreadyPosted = planned.filter((c) => !comments.includes(c)).map((c) => ({ source: c.source, id: c.id }));
   if (comments.length < planned.length) {
     const n = planned.length - comments.length;
     warnings.push({ kind: "already-posted", message: `${plural(n, "comment is", "comments are")} already on GitHub from round ${round} (see the published record), so ${n === 1 ? "it isn't" : "they aren't"} posted again.` });
@@ -317,13 +332,18 @@ export function confirmModel({ inspection, diff, session, facts = null, threads 
   if (cleanup) warnings.push({ kind: "leftover", message: "An unfinished publish from earlier is removed first. Only you could see it." });
   if (facts?.pr?.isDraft) warnings.push({ kind: "draft", message: "The pull request is still a draft." });
 
-  const text = String(summary ?? "").trim();
+  const typed = String(summary ?? "");
+  const text = typed.trim() ? typed : "";
   const ticked = resolves.filter((r) => r.ticked);
   const somethingToSay = comments.length + replies.length > 0 || verdict !== "comment";
   const needsSummary = verdict === "request-changes" && !comments.length && !replies.length && !text;
   let outcome = recover ? "recover" : somethingToSay ? "review" : ticked.length ? "resolve-only" : "nothing";
   if (recover) blockers.splice(0, blockers.length, failure("already-published", { ...ctx, url: markerReview.url ?? url }));
   if (blockers.length && !recover) outcome = "blocked";
+  if (recordDamaged) {
+    blockers.unshift(failure("record-damaged", { ...ctx, path: `.architect/inspect-${pr}.published.md`, backup }));
+    outcome = "blocked";
+  }
 
   const counts = {
     comments: comments.length, yours: comments.filter((c) => c.author === "yours").length, ai: comments.filter((c) => c.author === "AI").length,
@@ -352,7 +372,7 @@ export function confirmModel({ inspection, diff, session, facts = null, threads 
   const model = {
     pr, repo, url, round, title: round2 ? `Publish round ${round} on PR #${pr}` : `Publish review on PR #${pr}`,
     outcome, blockers, warnings, verdicts, verdict, comments, replies, resolves, summary: { text, needed: needsSummary },
-    commit: commit.commit, cleanup, marker, markerReview, counts, heading: headingParts.join(" · ").trim(), note, button,
+    commit: commit.commit, cleanup, marker, markerReview, counts, heading: headingParts.join(" · ").trim(), note, button, alreadyPosted,
   };
   return { ...model, fingerprint: confirmFingerprint(model) };
 }
@@ -368,8 +388,19 @@ export function nextStep(run) {
   return run.done ? null : run.step;
 }
 
+/** The marker's text for a run holding the pull request: what it knows, its run id, and when it last wrote it. */
+function markerText(run, { runId = run.runId, at = run.now() } = {}) {
+  return formatPublishingMarker({ ...run.markerContent, runId, at });
+}
+
+/**
+ * Every gh step of a run that holds the pull request carries a `lease`: the marker rewritten with the current time, which
+ * the executor writes before running the step, so another tab sees the publish is still going (see markerIsFresh).
+ */
 function at(run, step, patch = {}) {
-  return { ...run, ...patch, step, done: false };
+  const next = { ...run, ...patch };
+  const leased = next.claimed && step?.kind === "gh" ? { ...step, lease: { path: next.files.publishing, text: markerText(next) } } : step;
+  return { ...next, step: leased, done: false };
 }
 
 function finish(run, result) {
@@ -393,8 +424,11 @@ function failFrom(run, read, extra = {}) {
  * round 2 every review thread with its replies. The result is {status: "ready", facts, threads, markerReview} or
  * {status: "failed", failure}.
  */
-export function preparePublish({ pr, round2 = false, marker = null, ghDir = "" }) {
-  return { program: "prepare", pr, round2, marker, ghDir, repo: null, url: null, facts: null, threads: round2 ? [] : null, markerReview: null, step: repoStep(), done: false, result: null };
+export function preparePublish({ pr, round2 = false, marker = null, ghDir = "", now = () => new Date().toISOString() }) {
+  const run = { program: "prepare", pr, round2, marker, ghDir, now, repo: null, url: null, facts: null, threads: round2 ? [] : null, markerReview: null, step: repoStep(), done: false, result: null };
+  // Another tab is publishing this pull request: nothing is read, and its review is never cleaned up from here.
+  if (markerIsFresh(marker, now())) return finish(run, { status: "failed", failure: failure("publish-running", { pr, minutes: PUBLISH_LEASE_MS / 60000 }) });
+  return run;
 }
 
 function threadsPageStep(run, cursor) {
@@ -416,14 +450,18 @@ function advancePrepare(run, outcome) {
     if (!facts) return finish(run, { status: "failed", failure: failFrom(run, read.ok ? { ...read, failure: "no-pr" } : read) });
     if (!read.ok) return finish(run, { status: "failed", failure: failFrom(run, read) });
     const next = { ...run, facts: { ...facts, repo: run.repo }, url: facts.pr.url };
-    if (run.marker && facts.pending?.id !== run.marker.reviewId) {
+    if (run.marker?.reviewId && facts.pending?.id !== run.marker.reviewId) {
       return at(next, gql(next, "marker-review", "Checking an earlier publish", REVIEW_STATE_QUERY, { id: run.marker.reviewId }, "data.node.state"));
     }
     return afterMarker(next);
   }
   if (name === "marker-review") {
-    if (!read.ok && read.failure !== "no-repo" && read.failure !== "github") return finish(run, { status: "failed", failure: failFrom(run, read) });
-    return afterMarker({ ...run, markerReview: read.ok ? readReviewState(read) : null });
+    if (saysNodeIsGone(read)) return afterMarker({ ...run, markerReview: { id: run.marker.reviewId, state: "GONE", url: null } });
+    const review = read.ok ? readReviewState(read) : null;
+    if (review) return afterMarker({ ...run, markerReview: review });
+    // Publishing waits until GitHub has said what became of the earlier review: a guess could post everything twice.
+    const actionable = ["signed-out", "sso", "rate-limited", "offline", "no-access", "gh-missing"].includes(read.failure);
+    return finish(run, { status: "failed", failure: actionable ? failFrom(run, read) : failure("marker-unread", ghContext(run, { detail: read.message || null })) });
   }
   const page = readThreadsPage(read);
   if (!read.ok) return finish(run, { status: "failed", failure: failFrom(run, read) });
@@ -446,10 +484,11 @@ function readyPrepare(run) {
  * publishedRecordPath); `previous`: the parsed published record of earlier rounds; `inspection`: the parsed inspection
  * (round 2 maps threads to its published comments); `facts` from preparePublish.
  */
-export function startPublish({ confirm, facts, inspection, files, previous = null, ghDir = "", now = () => new Date().toISOString() }) {
+export function startPublish({ confirm, facts, inspection, files, previous = null, recordDamaged = false, ghDir = "", now = () => new Date().toISOString(), runId = newRunId(now) }) {
   const run = {
     program: confirm.outcome === "recover" ? "recover" : confirm.outcome === "resolve-only" ? "resolve" : "publish",
-    pr: confirm.pr, repo: facts.repo, url: facts.pr.url, prId: facts.pr.id, ghDir, files, previous, now, startedAt: now(),
+    pr: confirm.pr, repo: facts.repo, url: facts.pr.url, prId: facts.pr.id, ghDir, files, previous, now, startedAt: now(), runId,
+    claimed: false, claimedAt: null, markerContent: null, pendingResult: null,
     confirm: { ...confirm, resolves: confirm.resolves.filter((r) => r.ticked) },
     published: inspection.published.map((c) => ({ id: c.id, target: c.target, thread: c.thread, quote: c.quote, anchor: c.anchor?.text ?? null, object: c.object })),
     reviewId: null, markerWritten: false, submitted: null, added: new Map(), replied: new Map(), resolved: [], unresolved: [],
@@ -458,17 +497,52 @@ export function startPublish({ confirm, facts, inspection, files, previous = nul
   if (!["review", "resolve-only", "recover"].includes(confirm.outcome)) {
     return finish(run, { status: "failed", failure: confirm.blockers[0] ?? failure("github", { ...ghContext(run), detail: "there is nothing to publish" }) });
   }
+  if (recordDamaged) return finish(run, { status: "failed", failure: failure("record-damaged", { ...ghContext(run), path: files.published }) });
+  // The marker is the lock: read it right before anything happens, so a publish running in another tab is never touched.
+  return at(run, { kind: "read", name: "read-lock", label: "Checking for another publish", path: files.publishing });
+}
+
+function newRunId(now) {
+  return "run-" + Date.parse(now() ?? "").toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+}
+
+/** After the claim: what each program does first. */
+function firstStep(run) {
   if (run.program === "recover") {
-    const m = confirm.marker;
+    const m = run.confirm.marker;
     const recovered = {
-      ...run, reviewId: m.reviewId, markerWritten: true, submitted: { url: confirm.markerReview?.url ?? null, state: confirm.markerReview?.state ?? null },
-      confirm: { ...run.confirm, round: m.round ?? confirm.round, verdict: m.verdict ?? "comment", commit: m.commit ?? null, comments: m.comments ?? [], replies: m.replies ?? [], resolves: [] },
+      ...run, reviewId: m.reviewId, markerWritten: true, submitted: { url: run.confirm.markerReview?.url ?? null, state: run.confirm.markerReview?.state ?? null },
+      confirm: { ...run.confirm, round: m.round ?? run.confirm.round, verdict: m.verdict ?? "comment", commit: m.commit ?? null, comments: m.comments ?? [], replies: m.replies ?? [], resolves: [] },
     };
     return at(recovered, readBackStep(recovered, null));
   }
-  if (run.program === "resolve") return resolveOrReadBack(run, 0);
-  if (confirm.cleanup) return at(run, rollbackStep(run, confirm.cleanup, "cleanup", "Removing an unfinished earlier publish"));
+  if (run.confirm.cleanup) return at(run, pendingCheckStep(run, "check-cleanup", "Checking the unfinished earlier publish"));
   return at(run, startStep(run));
+}
+
+function sameMarker(a, b) {
+  return (a?.reviewId ?? null) === (b?.reviewId ?? null) && (a?.runId ?? null) === (b?.runId ?? null);
+}
+
+function withoutRun(marker) {
+  const { runId: _run, at: _at, ...content } = marker ?? {};
+  return content;
+}
+
+function readLock(run, outcome) {
+  const ctx = ghContext(run);
+  if (outcome?.error) return failed(run, failure("github", { ...ctx, detail: `couldn't read ${run.files.publishing} (${outcome.error})` }));
+  const found = parsePublishingMarker(outcome?.text);
+  if (markerIsFresh(found, run.now(), run.runId)) return failed(run, failure("publish-running", { ...ctx, minutes: PUBLISH_LEASE_MS / 60000 }));
+  if (!sameMarker(found, run.confirm.marker)) return failed(run, failure("publish-changed", ctx));
+  if (run.program === "resolve") return resolveOrReadBack(run, 0);
+  // The claim keeps what the earlier marker knew, so a crash right after it loses nothing the next publish needs.
+  const next = { ...run, markerContent: found ? withoutRun(found) : { pr: run.pr }, claimedAt: run.now() };
+  return at(next, { kind: "write", name: "claim", label: "Claiming the pull request", path: run.files.publishing, text: markerText(next, { at: next.claimedAt }) });
+}
+
+function pendingCheckStep(run, name, label) {
+  return gql(run, name, label, CONTEXT_QUERY, { owner: run.repo.owner, repo: run.repo.name, number: run.pr }, "data.repository.pullRequest.reviews");
 }
 
 function startStep(run) {
@@ -483,12 +557,12 @@ function rollbackStep(run, reviewId, name = "rollback", label = "Taking the revi
 
 function markerStep(run) {
   const c = run.confirm;
-  const marker = {
-    reviewId: run.reviewId, pr: run.pr, round: c.round, verdict: c.verdict, commit: c.commit, startedAt: run.now(),
+  const content = {
+    reviewId: run.reviewId, pr: run.pr, round: c.round, verdict: c.verdict, commit: c.commit, startedAt: run.startedAt,
     comments: c.comments.map(({ key, source, id, author, target, object, anchor, text, body, placement }) => ({ key, source, id, author, target, object, anchor, text, body, placement })),
     replies: c.replies,
   };
-  return { kind: "write", name: "write-marker", label: "Noting the review in progress", path: run.files.publishing, text: formatPublishingMarker(marker) };
+  return { kind: "write", name: "write-marker", label: "Noting the review in progress", path: run.files.publishing, text: markerText({ ...run, markerContent: content }), content };
 }
 
 function threadsStep(run, part) {
@@ -540,12 +614,29 @@ function resolveOrReadBack(run, part) {
   return at(run, readBackStep(run, null));
 }
 
+/** Takes this run's review back, after reading it again: a comment the person added to it on github.com keeps it. */
 function rollBack(run, cause) {
-  return at({ ...run, cause }, rollbackStep(run, run.reviewId));
+  return at({ ...run, cause }, pendingCheckStep(run, "check-rollback", "Checking the review before taking it back"));
 }
 
+function causeText(run) {
+  return run.cause ? `${run.cause.title}: ${run.cause.message}` : null;
+}
+
+/**
+ * Ends a run with a failure. A run that holds the pull request lets go of it first: the marker stays (without the run id)
+ * when it names a review the next publish must look at, and goes when it names none.
+ */
 function failed(run, cause) {
-  return finish(run, { status: "failed", failure: cause, toast: { kind: "error", title: cause.title, message: cause.message, url: cause.url, command: cause.command } });
+  const result = { status: "failed", failure: cause, toast: { kind: "error", title: cause.title, message: cause.message, url: cause.url, command: cause.command } };
+  if (!run.claimed) return finish(run, result);
+  return at({ ...run, claimed: false, pendingResult: result }, releaseStep(run));
+}
+
+function releaseStep(run) {
+  const path = run.files.publishing;
+  if (!run.markerContent?.reviewId) return { kind: "remove", name: "release", label: "Cleaning up", path };
+  return { kind: "write", name: "release", label: "Cleaning up", path, text: markerText(run, { runId: null, at: run.claimedAt ?? run.now() }) };
 }
 
 function commentInWords(comment) {
@@ -555,8 +646,27 @@ function commentInWords(comment) {
 function advancePublish(run, outcome) {
   const step = run.step;
   const name = step.name;
+  if (step.kind === "read") return readLock(run, outcome);
   if (step.kind === "write" || step.kind === "remove" || step.kind === "session") return advanceFile(run, outcome);
   const read = readGh(outcome);
+
+  if (name === "check-cleanup") {
+    const context = read.ok ? readContext(read) : null;
+    if (!context) return failed(run, failFrom(run, read.ok ? { ...read, failure: "github", message: "the pull request couldn't be read" } : read));
+    const pending = context.pending;
+    // Decided on what GitHub says now, not when the confirm opened: a comment added since, or a review that went, stops here.
+    if (pending?.id === run.confirm.cleanup && leftoverOfMarker(pending, run.confirm.marker)) return at(run, rollbackStep(run, pending.id, "cleanup", "Removing an unfinished earlier publish"));
+    return failed(run, failure(pending ? "pending-review" : "publish-changed", ghContext(run)));
+  }
+  if (name === "check-rollback") {
+    const context = read.ok ? readContext(read) : null;
+    if (!context) return failed(run, failure("rollback-failed", ghContext(run, { cause: causeText(run), markerKept: run.markerWritten })));
+    const pending = context.pending;
+    // No longer pending here: deleted, or submitted on github.com. The marker (when written) lets the next publish find out.
+    if (pending?.id !== run.reviewId) return failed(run, run.cause);
+    if (!onlyMarkersComments(pending, { comments: run.confirm.comments, replies: run.confirm.replies })) return failed(run, failure("rollback-left", ghContext(run, { cause: causeText(run) })));
+    return at(run, rollbackStep(run, run.reviewId));
+  }
 
   if (name === "cleanup") {
     if (!read.ok && !/could not resolve to a node|not found/i.test(read.message)) return failed(run, failFrom(run, read));
@@ -574,7 +684,7 @@ function advancePublish(run, outcome) {
     const pending = read.ok ? readContext(read)?.pending ?? null : null;
     const ours = startedByThisRun(pending, run.startedAt);
     if (name === "find-started" && ours) { const next = { ...run, reviewId: pending.id, cause: null }; return at(next, markerStep(next)); }
-    if (name === "check-started" && ours) return rollBack({ ...run, reviewId: pending.id }, run.cause);
+    if (name === "check-started" && ours) return at({ ...run, reviewId: pending.id }, rollbackStep(run, pending.id));
     return failed(run, run.cause);
   }
   if (name.startsWith("threads-")) {
@@ -617,7 +727,7 @@ function advancePublish(run, outcome) {
     return resolveOrReadBack({ ...run, submitted: review, cause: null }, 0);
   }
   if (name === "rollback") {
-    if (!read.ok && !/could not resolve to a node|not found/i.test(read.message)) return failed(run, failure("rollback-failed", ghContext(run, { cause: `${run.cause.title}: ${run.cause.message}` })));
+    if (!read.ok && !/could not resolve to a node|not found/i.test(read.message)) return failed(run, failure("rollback-failed", ghContext(run, { cause: causeText(run), markerKept: run.markerWritten })));
     return at(run, { kind: "remove", name: "remove-marker-failed", label: "Cleaning up", path: run.files.publishing });
   }
   if (name.startsWith("resolve-")) {
@@ -638,12 +748,17 @@ function advancePublish(run, outcome) {
 
 function advanceFile(run, outcome) {
   const name = run.step.name;
+  if (name === "claim") {
+    if (outcome?.error) return failed(run, failure("marker-failed", ghContext(run, { detail: outcome.error, path: run.files.publishing, started: false })));
+    return firstStep({ ...run, claimed: true });
+  }
+  if (name === "release") return finish(run, run.pendingResult);
   if (name === "write-marker") {
     // Without the marker a crash mid-publish could not be recovered and the next publish could post twice: stop here.
     if (outcome?.error) return rollBack(run, failure("marker-failed", ghContext(run, { detail: outcome.error, path: run.files.publishing })));
-    return afterThreads({ ...run, markerWritten: true }, 0);
+    return afterThreads({ ...run, markerWritten: true, markerContent: run.step.content }, 0);
   }
-  if (name === "remove-marker-failed") return failed(run, run.cause ?? failure("github", ghContext(run, { detail: "the review is gone from GitHub" })));
+  if (name === "remove-marker-failed") return failed({ ...run, claimed: false }, run.cause ?? failure("github", ghContext(run, { detail: "the review is gone from GitHub" })));
   if (name === "write-record") {
     const next = { ...run, recordText: run.step.text, recordError: outcome?.error ?? null };
     return at(next, { kind: "session", name: "save-session", label: "Saving the draft", outcome: sessionOutcome(next) });
@@ -651,10 +766,15 @@ function advanceFile(run, outcome) {
   if (name === "save-session") {
     const next = { ...run, sessionError: outcome?.error ?? null };
     // The marker goes last: while the record or the draft isn't saved, it is what tells the next Publish this went out.
-    if (run.markerWritten && !next.recordError && !next.sessionError) return at(next, { kind: "remove", name: "remove-marker", label: "Finishing", path: run.files.publishing });
+    if (run.markerWritten && !next.recordError && !next.sessionError) return at({ ...next, claimed: false }, { kind: "remove", name: "remove-marker", label: "Finishing", path: run.files.publishing });
+    if (next.claimed) return at({ ...next, claimed: false, pendingResult: publishedResult(next) }, releaseStep(next));
     return finish(next, publishedResult(next));
   }
-  if (name === "remove-marker") return finish(run, publishedResult(run));
+  if (name === "remove-marker") {
+    // A marker that couldn't be removed still names this run: let go of it, so the next press records instead of waiting.
+    if (outcome?.error) return at({ ...run, pendingResult: publishedResult(run) }, releaseStep(run));
+    return finish(run, publishedResult(run));
+  }
   return failed(run, failure("github", ghContext(run, { detail: `unknown step ${name}` })));
 }
 
