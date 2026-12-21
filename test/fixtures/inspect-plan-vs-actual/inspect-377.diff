@@ -1,0 +1,83 @@
+diff --git a/db/migrations/V12__export.sql b/db/migrations/V12__export.sql
+new file mode 100644
+index 0000000..aaaa3f7
+--- /dev/null
++++ b/db/migrations/V12__export.sql
+@@ -0,0 +1,6 @@
++create table export (
++  id uuid primary key,
++  installation_id uuid not null,
++  status text not null,
++  file_key text
++);
+diff --git a/db/migrations/V13__export_audit.sql b/db/migrations/V13__export_audit.sql
+new file mode 100644
+index 0000000..aaaa3f8
+--- /dev/null
++++ b/db/migrations/V13__export_audit.sql
+@@ -0,0 +1,4 @@
++create table status_moment_audit (
++  export_id uuid not null,
++  row_count int not null
++);
+diff --git a/src/export/ExportApi.kt b/src/export/ExportApi.kt
+index aaaa3f9..aaaa3fa 100644
+--- a/src/export/ExportApi.kt
++++ b/src/export/ExportApi.kt
+@@ -20,6 +20,10 @@ class ExportApi(
+     @GetMapping("/installations/{id}/events")
+     fun events(@PathVariable id: UUID) = events.page(id)
+ 
++    @PostMapping("/installations/{id}/exports")
++    fun requestExport(@PathVariable id: UUID): ResponseEntity<ExportId> {
++        val export = jobs.enqueue(id)
++        return ResponseEntity.accepted().body(export)
++    }
++
+-    @GetMapping("/installations/{id}/events.csv")
+-    fun legacyCsv(@PathVariable id: UUID) = csv.all(id)
+ }
+diff --git a/src/export/ExportWorker.kt b/src/export/ExportWorker.kt
+new file mode 100644
+index 0000000..aaaa3fb
+--- /dev/null
++++ b/src/export/ExportWorker.kt
+@@ -0,0 +1,11 @@
++package nl.example.export
++
++class ExportWorker(private val jobs: ExportJobs, private val events: EventStore, private val files: FileStorage) {
++    @Scheduled(fixedDelay = 5000)
++    fun poll() {
++        val job = jobs.next() ?: return
++        val rows = events.pages(job.installationId)
++        files.upload(job.fileKey, Csv.write(rows))
++        audit.record(job.id, rows.count())
++    }
++}
+diff --git a/src/export/ExportJobs.kt b/src/export/ExportJobs.kt
+new file mode 100644
+index 0000000..aaaa3fc
+--- /dev/null
++++ b/src/export/ExportJobs.kt
+@@ -0,0 +1,6 @@
++package nl.example.export
++
++interface ExportJobs {
++    fun enqueue(installationId: UUID): ExportId
++    fun next(): ExportJob?
++}
+diff --git a/test/export/ExportWorkerTest.kt b/test/export/ExportWorkerTest.kt
+new file mode 100644
+index 0000000..aaaa3fd
+--- /dev/null
++++ b/test/export/ExportWorkerTest.kt
+@@ -0,0 +1,9 @@
++package nl.example.export
++
++class ExportWorkerTest {
++    @Test
++    fun `uploads one file per job`() {
++        worker.poll()
++        verify(files).upload(any(), any())
++    }
++}

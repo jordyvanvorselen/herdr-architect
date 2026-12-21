@@ -1,0 +1,89 @@
+diff --git a/alarm/listener/RetryPolicy.kt b/alarm/listener/RetryPolicy.kt
+new file mode 100644
+index 0000000..aaaa3ef
+--- /dev/null
++++ b/alarm/listener/RetryPolicy.kt
+@@ -0,0 +1,8 @@
++package nl.example.alarm.listener
++
++class RetryPolicy(private val maxRetries: Int, private val deadLetters: DeadLetterStore) {
++    fun onFailure(change: StatusChange, attempt: Int, retry: () -> Unit) {
++        if (attempt >= maxRetries) deadLetters.keep(change)
++        else retry()
++    }
++}
+diff --git a/alarm/listener/StatusListener.kt b/alarm/listener/StatusListener.kt
+index aaaa3f0..aaaa3f1 100644
+--- a/alarm/listener/StatusListener.kt
++++ b/alarm/listener/StatusListener.kt
+@@ -36,8 +36,13 @@ class StatusListener(
+     fun onStatus(change: StatusChange) {
+-        legacy.apply(change)
++        val moment = StatusMoment(change.elementId, change.status, change.at)
++        try {
++            recorder.record(moment)
++        } catch (e: DeliveryException) {
++            retryPolicy.onFailure(change, attempt) { retry(change, attempt + 1) }
++        }
+     }
+ 
+     private fun retry(change: StatusChange, attempt: Int) {
+-        scheduler.later(change)
++        scheduler.later(change, attempt)
+     }
+ }
+diff --git a/alarm/moment/StatusMoment.kt b/alarm/moment/StatusMoment.kt
+new file mode 100644
+index 0000000..aaaa3f2
+--- /dev/null
++++ b/alarm/moment/StatusMoment.kt
+@@ -0,0 +1,9 @@
++package nl.example.alarm.moment
++
++import java.time.Instant
++
++data class StatusMoment(
++    val elementId: String,
++    val status: Status,
++    val at: Instant,
++)
+diff --git a/alarm/moment/StatusMomentRecorder.kt b/alarm/moment/StatusMomentRecorder.kt
+new file mode 100644
+index 0000000..aaaa3f3
+--- /dev/null
++++ b/alarm/moment/StatusMomentRecorder.kt
+@@ -0,0 +1,8 @@
++package nl.example.alarm.moment
++
++class StatusMomentRecorder(private val store: MomentStore, private val events: EventBus) {
++    fun record(moment: StatusMoment) {
++        store.save(moment)
++        events.publishAfterCommit(StatusMomentRecorded(moment))
++    }
++}
+diff --git a/notify/MomentHandler.kt b/notify/MomentHandler.kt
+new file mode 100644
+index 0000000..aaaa3f4
+--- /dev/null
++++ b/notify/MomentHandler.kt
+@@ -0,0 +1,8 @@
++package nl.example.notify
++
++class MomentHandler(private val mailer: Mailer) {
++    @Subscribe
++    fun on(event: StatusMomentRecorded) {
++        mailer.send(event.moment.elementId)
++    }
++}
+diff --git a/test/alarm/StatusListenerTest.kt b/test/alarm/StatusListenerTest.kt
+index aaaa3f5..aaaa3f6 100644
+--- a/test/alarm/StatusListenerTest.kt
++++ b/test/alarm/StatusListenerTest.kt
+@@ -12,5 +12,5 @@ class StatusListenerTest {
+     @Test
+-    fun `applies the legacy rule`() {
++    fun `records a moment for every status change`() {
+         listener.onStatus(change)
+-        verify(legacy).apply(change)
++        verify(recorder).record(any())
+     }

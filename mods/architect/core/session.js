@@ -43,11 +43,12 @@ export function chooseOption(session, decisionId, index) {
 }
 
 /** Adds a comment, or replaces the one with the same id (popups post again on save). Empty text removes it. */
-export function upsertComment(session, { id, target, text, at = Date.now() }) {
+export function upsertComment(session, { id, target, text, at = Date.now(), placement }) {
   const rest = session.comments.filter((c) => c.id !== id);
   if (!String(text ?? "").trim()) return { ...session, comments: rest };
   const existing = session.comments.findIndex((c) => c.id === id);
   const comment = { id, target, text: String(text).trim(), at };
+  if (placement !== undefined) comment.placement = placement;
   const comments = [...session.comments];
   if (existing >= 0) comments[existing] = comment; else comments.push(comment);
   return { ...session, comments };
@@ -121,4 +122,274 @@ export function ago(at, now = Date.now()) {
   const h = Math.round(m / 60);
   if (h < 24) return `${h} h ago`;
   return `${Math.round(h / 24)} d ago`;
+}
+
+// ---- Inspections: the draft of a GitHub review, as plain data. Plan sessions above are untouched by these. ----
+
+export const REVIEW_VERDICTS = Object.freeze(["approve", "comment", "request-changes"]);
+const REVIEW_VERDICT_LABELS = Object.freeze({ approve: "Approve", comment: "Comment", "request-changes": "Request changes" });
+
+export function emptyInspectionSession() {
+  return {
+    type: "inspection",
+    round: 1,
+    findings: {}, // finding id -> {state: "kept"|"dismissed", text?: the person's edit}
+    comments: [], // the person's own: {id, target, text, placement, at}
+    seen: [], // object ids of modules marked as seen
+    verdict: null, // chosen review verdict; null follows defaultVerdict
+    threads: {}, // published comment id -> {action: "follow-up"|"accept"|"let-go"|null, text?, resolve?}
+    published: null, // {round, hash, at, verdict, findings: [ids], comments, replies, resolved, url}
+    history: [],
+  };
+}
+
+/** Reads an inspection's state.json text; anything unreadable starts a fresh draft. */
+export function parseInspectionSession(text) {
+  if (!text) return emptyInspectionSession();
+  try {
+    const data = JSON.parse(text);
+    return data && typeof data === "object" ? { ...emptyInspectionSession(), ...data, type: "inspection" } : emptyInspectionSession();
+  } catch {
+    return emptyInspectionSession();
+  }
+}
+
+/**
+ * An inspection that changed after its review was published is the next round: the agent rewrote it after the author pushed.
+ * Finding decisions and seen marks belong to the old round's findings and modules, so they start over.
+ */
+export function bumpRound(session, inspectionHash) {
+  const p = session.published;
+  if (p && session.round === p.round && inspectionHash !== p.hash) return { ...session, round: p.round + 1, findings: {}, seen: [] };
+  return session;
+}
+
+/** The round the current one is compared with ("Since round 1"), or null while nothing was published before it. */
+export function baseRound(session) {
+  return session.published && session.round > session.published.round ? session.published.round : null;
+}
+
+function publishedThisRound(session, findingId) {
+  return !!(session.published && session.published.round === session.round && session.published.findings?.includes(findingId));
+}
+
+/**
+ * Where a finding stands: "kept" (will publish), "dismissed", "open" (undecided, does not publish) or "published".
+ * Findings the agent triaged as not real start dismissed. `text` is what would be published: the person's edit or the body.
+ */
+export function findingDecision(session, finding) {
+  if (publishedThisRound(session, finding.id)) return { state: "published", text: finding.body, edited: false };
+  const own = session.findings[finding.id];
+  const text = own?.text ?? finding.body;
+  if (own?.state) return { state: own.state, text, edited: own.text !== undefined && own.text !== finding.body };
+  return { state: finding.real?.answer === "no" ? "dismissed" : "open", text, edited: false };
+}
+
+function setFinding(session, id, patch) {
+  const current = session.findings[id] ?? {};
+  return { ...session, findings: { ...session.findings, [id]: { ...current, ...patch } } };
+}
+
+export function keepFinding(session, id) {
+  return setFinding(session, id, { state: "kept" });
+}
+
+export function dismissFinding(session, id) {
+  return setFinding(session, id, { state: "dismissed" });
+}
+
+/** Editing a finding keeps it: the person rewrote it because it should go out. Empty text goes back to the agent's text. */
+export function editFinding(session, id, text) {
+  const value = String(text ?? "").trim();
+  if (!value) {
+    const { text: _drop, ...rest } = session.findings[id] ?? {};
+    return { ...session, findings: { ...session.findings, [id]: { ...rest, state: "kept" } } };
+  }
+  return setFinding(session, id, { state: "kept", text: value });
+}
+
+/** Back to the agent's triage and text. */
+export function resetFinding(session, id) {
+  const findings = { ...session.findings };
+  delete findings[id];
+  return { ...session, findings };
+}
+
+const REAL_ORDER = { unsure: 0, yes: 1 };
+
+/**
+ * The right column's groups: `review` holds the findings to triage, unsure first (they ask for judgement), then real ones,
+ * then the rest in file order; `notReal` the ones the agent triaged "no", collapsed into one counted group; `drift` the
+ * Plan vs actual findings. Each item is {finding, decision}.
+ */
+export function groupFindings(inspection, session) {
+  const items = inspection.findings.map((finding, index) => ({ finding, decision: findingDecision(session, finding), index }));
+  const rank = (x) => REAL_ORDER[x.finding.real?.answer] ?? 2;
+  const strip = ({ finding, decision }) => ({ finding, decision });
+  const drift = items.filter((x) => x.finding.drift);
+  const triaged = items.filter((x) => !x.finding.drift);
+  const notReal = triaged.filter((x) => x.finding.real?.answer === "no");
+  const review = triaged.filter((x) => x.finding.real?.answer !== "no").sort((a, b) => rank(a) - rank(b) || a.index - b.index);
+  return { review: review.map(strip), notReal: notReal.map(strip), drift: drift.map(strip) };
+}
+
+/** Changes where one of the person's comments lands (a place picked in the popup). */
+export function placeComment(session, id, placement) {
+  return { ...session, comments: session.comments.map((c) => (c.id === id ? { ...c, placement } : c)) };
+}
+
+/** Marks a module as seen, or unmarks it. */
+export function toggleSeen(session, objectId) {
+  const seen = session.seen.includes(objectId) ? session.seen.filter((s) => s !== objectId) : [...session.seen, objectId];
+  return { ...session, seen };
+}
+
+export function isSeen(session, objectId) {
+  return session.seen.includes(objectId);
+}
+
+/** Chooses the review verdict; choosing the one already chosen goes back to the default. */
+export function chooseVerdict(session, verdict) {
+  if (!REVIEW_VERDICTS.includes(verdict)) return session;
+  return { ...session, verdict: session.verdict === verdict ? null : verdict };
+}
+
+/**
+ * What happens to a published comment's thread on publish: {action, text, resolve, settled}.
+ * Follow up replies in the thread; Accept and Let it go resolve it; "fixed as stated" is pre-ticked to resolve
+ * and can be unticked. `settled` means the person considers the matter closed.
+ */
+export function threadDecision(session, published) {
+  const own = session.threads[published.id] ?? {};
+  if (own.action === "follow-up") return { action: "follow-up", text: own.text ?? "", resolve: false, settled: false };
+  if (own.action === "accept" || own.action === "let-go") return { action: own.action, text: null, resolve: own.resolve !== false, settled: true };
+  const fixed = published.verdict?.verdict === "fixed as stated";
+  const resolve = fixed && own.resolve !== false;
+  return { action: null, text: null, resolve, settled: resolve };
+}
+
+function setThread(session, id, value) {
+  const threads = { ...session.threads };
+  if (value) threads[id] = value; else delete threads[id];
+  return { ...session, threads };
+}
+
+/** A follow-up reply in the thread; empty text withdraws it. */
+export function followUp(session, id, text) {
+  const value = String(text ?? "").trim();
+  return setThread(session, id, value ? { action: "follow-up", text: value } : null);
+}
+
+/** Accepts a comment that was fixed differently: resolves its thread. */
+export function acceptThread(session, id) {
+  return setThread(session, id, { action: "accept" });
+}
+
+/** Lets a comment go: resolves its thread without asking more. */
+export function letGo(session, id) {
+  return setThread(session, id, { action: "let-go" });
+}
+
+/** Undoes Follow up, Accept or Let it go. */
+export function clearThread(session, id) {
+  return setThread(session, id, null);
+}
+
+/** Ticks or unticks resolving a thread (the confirm's checkbox). */
+export function setResolve(session, id, resolve) {
+  const own = session.threads[id] ?? { action: null };
+  if (own.action === "follow-up") return session;
+  return setThread(session, id, { ...own, resolve: !!resolve });
+}
+
+function draftComments(session) {
+  return session.comments.length;
+}
+
+/**
+ * The verdict the publish button starts with: Comment, except in round 2 and later, where it is Approve when every
+ * published comment is settled (fixed as stated and still ticked, accepted or let go) and nothing new is raised:
+ * no finding kept and no new comment of the person's own.
+ */
+export function defaultVerdict(inspection, session) {
+  if (!inspection.published.length) return "comment";
+  const settled = inspection.published.every((c) => threadDecision(session, c).settled);
+  const raised = inspection.findings.some((f) => findingDecision(session, f).state === "kept") || draftComments(session) > 0;
+  return settled && !raised ? "approve" : "comment";
+}
+
+/** The verdict that will be posted: the person's choice, else the default. */
+export function reviewVerdict(inspection, session) {
+  return session.verdict ?? defaultVerdict(inspection, session);
+}
+
+/** Counts for the footer and the confirm. `comments` is what will be posted as new review comments. */
+export function inspectionCounts(inspection, session) {
+  const decisions = inspection.findings.map((f) => findingDecision(session, f).state);
+  const threads = inspection.published.map((c) => threadDecision(session, c));
+  const kept = decisions.filter((s) => s === "kept").length;
+  return {
+    mine: draftComments(session),
+    kept,
+    dismissed: decisions.filter((s) => s === "dismissed").length,
+    undecided: decisions.filter((s) => s === "open").length,
+    comments: draftComments(session) + kept,
+    followUps: threads.filter((t) => t.action === "follow-up").length,
+    resolves: threads.filter((t) => t.resolve).length,
+    openThreads: threads.filter((t) => !t.settled && t.action !== "follow-up").length,
+  };
+}
+
+/**
+ * The footer: its summary line and the publish button's state, e.g. "3 mine · 2 AI kept · 4 dismissed" with
+ * "Publish review · 5 comments", or in round 2 "1 follow-up · 3 threads to resolve · 1 open" with "Publish round 2 · Comment".
+ */
+export function publishState(inspection, session) {
+  const counts = inspectionCounts(inspection, session);
+  const verdict = reviewVerdict(inspection, session);
+  const round2 = inspection.published.length > 0;
+  const parts = [];
+  if (round2) {
+    if (counts.followUps) parts.push(`${counts.followUps} ${counts.followUps === 1 ? "follow-up" : "follow-ups"}`);
+    if (counts.resolves) parts.push(`${counts.resolves} ${counts.resolves === 1 ? "thread" : "threads"} to resolve`);
+    if (counts.openThreads) parts.push(`${counts.openThreads} open`);
+  }
+  if (counts.mine) parts.push(`${counts.mine} mine`);
+  if (counts.kept) parts.push(`${counts.kept} AI kept`);
+  if (counts.dismissed && !round2) parts.push(`${counts.dismissed} dismissed`);
+  const summary = parts.join(" · ") || "Nothing drafted yet";
+  const something = counts.comments + counts.followUps + counts.resolves > 0 || verdict !== "comment";
+  const round = Math.max(session.round, inspection.round ?? 1);
+  if (!something && session.published?.round === session.round) {
+    return { enabled: false, label: `Round ${session.published.round} published`, verdict, counts, summary };
+  }
+  const label = round2 ? `Publish round ${round} · ${REVIEW_VERDICT_LABELS[verdict]}` : `Publish review · ${counts.comments} ${counts.comments === 1 ? "comment" : "comments"}`;
+  return { enabled: something, label, verdict, counts, summary };
+}
+
+/** Drops draft state for findings and published comments the inspection no longer has, so nothing stale is posted. */
+export function pruneInspectionDraft(session, inspection) {
+  const findingIds = new Set(inspection.findings.map((f) => f.id));
+  const threadIds = new Set(inspection.published.map((c) => c.id));
+  const findings = Object.fromEntries(Object.entries(session.findings).filter(([id]) => findingIds.has(id)));
+  const threads = Object.fromEntries(Object.entries(session.threads).filter(([id]) => threadIds.has(id)));
+  const same = Object.keys(findings).length === Object.keys(session.findings).length && Object.keys(threads).length === Object.keys(session.threads).length;
+  return same ? session : { ...session, findings, threads };
+}
+
+/**
+ * The session once a review went out: the draft is cleared and the publish recorded. Published findings show as
+ * published for the rest of the round, so they are not posted twice.
+ */
+export function recordPublish(session, { hash, verdict, findings = [], comments = 0, replies = 0, resolved = 0, url = null, at = Date.now() }) {
+  const published = { round: session.round, hash, at, verdict, findings, comments, replies, resolved, url };
+  return {
+    ...session,
+    findings: {},
+    comments: [],
+    threads: {},
+    verdict: null,
+    published,
+    history: [...session.history, published].slice(-50),
+  };
 }

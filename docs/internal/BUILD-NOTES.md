@@ -124,3 +124,58 @@ Tests: 176 (was 143). Screenshots of every verified state: `spike/shots/p2-*.png
 - The prose Markdown ignores the muted text colour (TextView draws in its own foreground).
 - Light theme not screenshotted (the user's window is dark); colours all come from `theme()`.
 - Not exercised with real input: hover, click, typing, pinch, wheel, drag (see MANUAL-TEST.md).
+
+## Spike: GitHub calls for inspections
+
+- `docs/internal/SPIKE-INSPECT.md` now holds the verdicts for the six "To verify by spike" assumptions, the call sequences (round 1, round 2, read-back) and a manual test (M1–M12). Nothing was posted: docs, schema introspection and read-only queries only.
+- **File-level comments need GraphQL**: pending review, then `addPullRequestReviewThread` (`subjectType: FILE` or `LINE`) per comment, then submit. Neither REST reviews nor `addPullRequestReview(threads:)` accept file-level comments. All-or-nothing comes from deleting the pending review on failure, plus a `.architect/inspect-<pr>.publishing` marker for crash recovery.
+- **Resolving needs PR authorship or write access**, not thread authorship. The confirm pre-ticks only where `viewerCanResolve` is true and disables the rest with a reason. Threads are resolved after the submit succeeds.
+- **Own PR**: `viewerDidAuthor` means the confirm offers Comment only (Approve per the docs; Request changes is left to manual test M7).
+- **exec has no stdin**: GraphQL bodies go through a JSON file under the app folder and `gh api graphql --input`. On exit 1, gh still prints partial `data` with `errors` on stdout; exit 4 means not logged in.
+- **Round 2 with nothing to say**: with no replies, no new comments and verdict Comment, no review is posted, only resolves.
+- Commentable lines are computed offline from `gh pr diff`. Path fallbacks for deletions, renames and binaries are written down, and comments stay single-line.
+
+## Inspections, step 2: parser, stored diff, placement, checks, draft state, CLI
+
+What exists: `core/inspection.js` (parser, document-type detection, object helpers), `core/diffmap.js` (the stored unified diff),
+`core/placement.js` (anchor syntax and where a comment lands), `core/inspection-lint.js` (the Checks section), inspection functions
+at the end of `core/session.js`, `diffInspections` in `core/diff.js`, `skeletonInspection` in `core/skeleton.js`, and the CLI
+(`check`/`render`/`open` take an inspection, `init --inspect <pr>`, `--inspect <pr>` as a path shorthand on every command).
+Fixtures: `test/fixtures/inspect-{small,large,round2,plan-vs-actual,broken}/`, each an `inspect-<pr>.md` with its `inspect-<pr>.diff`;
+the four good ones pass `architect check` with no warnings. Plans parse, lint and diff exactly as before (all earlier tests unchanged).
+
+### Decisions taken
+
+- **The stored diff is `.architect/inspect-<pr>.diff`**, the output of `gh pr diff <pr>`. File list, statuses (new, changed, removed,
+  renamed), binaries and commentable lines all come from it, so `check` and placement stay offline. Commentable: RIGHT = added and
+  context lines, LEFT = removed lines only (SPIKE-INSPECT.md 3). No stored diff: one warning saying the exact `gh pr diff` command,
+  and the diff rules are skipped. Unverified: `gh pr diff` on PRs beyond GitHub's diff size limit.
+- **Anchor syntax**: `<level> <path>[#symbol][:line]`; a line is `42`/`R42` (after the change) or `L42` (before it, for removed lines),
+  ranges `40-42` parse and are checked line by line (the spike keeps published comments single-line; publish may use `line` only).
+  A `module` anchor may name a folder; it lands on the folder's first changed file.
+- **Placement never drops**: own anchor, else the object's anchor (clicked view first), else the object's first changed file, else
+  the PR's first file (`guessed: true` with a `reason`). Lines outside the diff, binaries and symbols whose declaration is not in the
+  diff go file-level with a reason; the symbol is kept so the text can name it. Declarations are found by a small heuristic
+  (`declares`: declaration keywords, or a method header ending in `{`, `:`, `=` or `(`).
+- **New view list lines** next to `anchor` and `verdict`: `- files <id>: <paths/globs>` and `- aside <id>: <paths/globs>` (set aside).
+  The spec's "changed file in no anchor and no set-aside group" needs to know a module's files and which box is set aside; these give
+  the tab its per-module file list and the popup its "other files of the module". Globs: `*`, `**`, `?`; a plain path is a folder too.
+- **Findings**: fields `anchor, object, real, unfixed, fix` (known keys only, at the top; the rest is the published text, lists included).
+  **Drift findings** carry `- verdict: <plan verdict>[, note]` instead of the triage fields. **Published**: `thread, verdict, reply,
+  actual, anchor, object`, the posted text as `>` lines, any other text as `note` (used for "written on GitHub directly"). Ids as written
+  (F7 stays F7), positional otherwise. Verdicts accept text or symbol, with an optional `, note`.
+- **Lint beyond the spec**: title must be `# PR #<n>: <title>` (error), file number mismatch, header parts and file count vs diff (warn),
+  unknown/duplicate/out-of-order sections, an object anchored twice, anchor/verdict/files on objects the view lacks, empty or
+  non-matching file groups (warn), finding without comment text or without anywhere to land (error), Published in round 1 or round 2
+  without Published (warn), published without thread or quote (warn). **A symbol the diff never mentions only warns** (the spec says
+  error): the spec itself lands such a comment file-level, so it is not wrong. Uncovered changed files are one grouped warning.
+  "First view is What changes" and "nothing changing" stay plan-only.
+- **Document type**: `# PR #<n>` title, or Findings/Published without Steps, is an inspection; everything else is a plan.
+- **`open`** names the tab `PR #<n>` and passes the same props as for plans (`{plan, terminal, cwd}`); the tab detects the type from the file.
+- **Session**: finding state open/kept/dismissed (+ "published" for findings published this round); editing keeps. Approve is the
+  round-2 default only when every published comment is settled (fixed as stated and still ticked, accepted, or let go) and nothing new is
+  raised: no kept finding **and no new comment of the person's own** (added to the spec's rule). A changed inspection after a publish
+  is the next round; finding decisions and seen marks then start over (round 2 may reuse F1). Footer text and button label come from
+  `publishState`. An empty Comment review is not offered.
+- **"Since round N"**: `viewBanner(diff, n, {unit: "round"})`; anchor/verdict/file-group changes mark a view changed ("anchors or verdicts changed").
+- Moves are labelled arrows (no `moved` class), per the lead.

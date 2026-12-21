@@ -1,0 +1,530 @@
+diff --git a/alarm/moment/StatusMoment.kt b/alarm/moment/StatusMoment.kt
+new file mode 100644
+index 0000000..aaaa401
+--- /dev/null
++++ b/alarm/moment/StatusMoment.kt
+@@ -0,0 +1,5 @@
++package nl.example.alarm.moment
++
++class StatusMoment {
++    fun describe() = "StatusMoment"
++}
+diff --git a/alarm/moment/StatusMomentRecorder.kt b/alarm/moment/StatusMomentRecorder.kt
+new file mode 100644
+index 0000000..aaaa402
+--- /dev/null
++++ b/alarm/moment/StatusMomentRecorder.kt
+@@ -0,0 +1,8 @@
++package nl.example.alarm.moment
++
++class StatusMomentRecorder(private val store: MomentStore, private val events: EventBus) {
++    fun record(moment: StatusMoment) {
++        store.save(moment)
++        events.publish(StatusMomentRecorded(moment))
++    }
++}
+diff --git a/alarm/moment/StatusMomentRecorded.kt b/alarm/moment/StatusMomentRecorded.kt
+new file mode 100644
+index 0000000..aaaa403
+--- /dev/null
++++ b/alarm/moment/StatusMomentRecorded.kt
+@@ -0,0 +1,3 @@
++package nl.example.alarm.moment
++
++data class StatusMomentRecorded(val moment: StatusMoment)
+diff --git a/alarm/moment/MomentStore.kt b/alarm/moment/MomentStore.kt
+new file mode 100644
+index 0000000..aaaa404
+--- /dev/null
++++ b/alarm/moment/MomentStore.kt
+@@ -0,0 +1,5 @@
++package nl.example.alarm.moment
++
++class MomentStore {
++    fun describe() = "MomentStore"
++}
+diff --git a/alarm/moment/MomentQuery.kt b/alarm/moment/MomentQuery.kt
+new file mode 100644
+index 0000000..aaaa405
+--- /dev/null
++++ b/alarm/moment/MomentQuery.kt
+@@ -0,0 +1,5 @@
++package nl.example.alarm.moment
++
++class MomentQuery {
++    fun describe() = "MomentQuery"
++}
+diff --git a/alarm/moment/MomentMapper.kt b/alarm/moment/MomentMapper.kt
+new file mode 100644
+index 0000000..aaaa406
+--- /dev/null
++++ b/alarm/moment/MomentMapper.kt
+@@ -0,0 +1,5 @@
++package nl.example.alarm.moment
++
++class MomentMapper {
++    fun describe() = "MomentMapper"
++}
+diff --git a/alarm/moment/MomentConfig.kt b/alarm/moment/MomentConfig.kt
+new file mode 100644
+index 0000000..aaaa407
+--- /dev/null
++++ b/alarm/moment/MomentConfig.kt
+@@ -0,0 +1,5 @@
++package nl.example.alarm.moment
++
++class MomentConfig {
++    fun describe() = "MomentConfig"
++}
+diff --git a/alarm/moment/MomentWindow.kt b/alarm/moment/MomentWindow.kt
+new file mode 100644
+index 0000000..aaaa408
+--- /dev/null
++++ b/alarm/moment/MomentWindow.kt
+@@ -0,0 +1,5 @@
++package nl.example.alarm.moment
++
++class MomentWindow {
++    fun describe() = "MomentWindow"
++}
+diff --git a/alarm/moment/MomentPolicy.kt b/alarm/moment/MomentPolicy.kt
+new file mode 100644
+index 0000000..aaaa409
+--- /dev/null
++++ b/alarm/moment/MomentPolicy.kt
+@@ -0,0 +1,5 @@
++package nl.example.alarm.moment
++
++class MomentPolicy {
++    fun describe() = "MomentPolicy"
++}
+diff --git a/alarm/listener/StatusListener.kt b/alarm/listener/StatusListener.kt
+index aaaa40a..aaaa40b 100644
+--- a/alarm/listener/StatusListener.kt
++++ b/alarm/listener/StatusListener.kt
+@@ -36,8 +36,14 @@ class StatusListener(
+     fun onStatus(change: StatusChange) {
+-        legacy.apply(change)
++        val moment = StatusMoment(change.elementId, change.status, change.at)
++        try {
++            recorder.record(moment)
++        } catch (e: DeliveryException) {
++            if (attempt >= maxRetries) return
++            retry(change, attempt + 1)
++        }
+     }
+ 
+     private fun retry(change: StatusChange, attempt: Int) {
+-        scheduler.later(change)
++        scheduler.later(change, attempt)
+     }
+ }
+diff --git a/element/status/StatusRule.kt b/alarm/listener/StatusRule.kt
+similarity index 100%
+rename from element/status/StatusRule.kt
+rename to alarm/listener/StatusRule.kt
+diff --git a/element/status/StatusRules.kt b/alarm/listener/StatusRules.kt
+similarity index 100%
+rename from element/status/StatusRules.kt
+rename to alarm/listener/StatusRules.kt
+diff --git a/element/status/StatusTransition.kt b/alarm/listener/StatusTransition.kt
+similarity index 100%
+rename from element/status/StatusTransition.kt
+rename to alarm/listener/StatusTransition.kt
+diff --git a/element/status/StatusCodes.kt b/alarm/listener/StatusCodes.kt
+similarity index 100%
+rename from element/status/StatusCodes.kt
+rename to alarm/listener/StatusCodes.kt
+diff --git a/element/status/StatusReason.kt b/alarm/listener/StatusReason.kt
+similarity index 100%
+rename from element/status/StatusReason.kt
+rename to alarm/listener/StatusReason.kt
+diff --git a/test/alarm/StatusMomentTest.kt b/test/alarm/StatusMomentTest.kt
+new file mode 100644
+index 0000000..aaaa40c
+--- /dev/null
++++ b/test/alarm/StatusMomentTest.kt
+@@ -0,0 +1,6 @@
++package nl.example.alarm
++
++class StatusMomentTest {
++    @Test
++    fun `works`() = assertTrue(true)
++}
+diff --git a/test/alarm/StatusMomentRecorderTest.kt b/test/alarm/StatusMomentRecorderTest.kt
+new file mode 100644
+index 0000000..aaaa40d
+--- /dev/null
++++ b/test/alarm/StatusMomentRecorderTest.kt
+@@ -0,0 +1,6 @@
++package nl.example.alarm
++
++class StatusMomentRecorderTest {
++    @Test
++    fun `works`() = assertTrue(true)
++}
+diff --git a/test/alarm/MomentStoreTest.kt b/test/alarm/MomentStoreTest.kt
+new file mode 100644
+index 0000000..aaaa40e
+--- /dev/null
++++ b/test/alarm/MomentStoreTest.kt
+@@ -0,0 +1,6 @@
++package nl.example.alarm
++
++class MomentStoreTest {
++    @Test
++    fun `works`() = assertTrue(true)
++}
+diff --git a/test/alarm/MomentQueryTest.kt b/test/alarm/MomentQueryTest.kt
+new file mode 100644
+index 0000000..aaaa40f
+--- /dev/null
++++ b/test/alarm/MomentQueryTest.kt
+@@ -0,0 +1,6 @@
++package nl.example.alarm
++
++class MomentQueryTest {
++    @Test
++    fun `works`() = assertTrue(true)
++}
+diff --git a/test/alarm/MomentMapperTest.kt b/test/alarm/MomentMapperTest.kt
+new file mode 100644
+index 0000000..aaaa410
+--- /dev/null
++++ b/test/alarm/MomentMapperTest.kt
+@@ -0,0 +1,6 @@
++package nl.example.alarm
++
++class MomentMapperTest {
++    @Test
++    fun `works`() = assertTrue(true)
++}
+diff --git a/test/alarm/MomentWindowTest.kt b/test/alarm/MomentWindowTest.kt
+new file mode 100644
+index 0000000..aaaa411
+--- /dev/null
++++ b/test/alarm/MomentWindowTest.kt
+@@ -0,0 +1,6 @@
++package nl.example.alarm
++
++class MomentWindowTest {
++    @Test
++    fun `works`() = assertTrue(true)
++}
+diff --git a/test/alarm/MomentPolicyTest.kt b/test/alarm/MomentPolicyTest.kt
+new file mode 100644
+index 0000000..aaaa412
+--- /dev/null
++++ b/test/alarm/MomentPolicyTest.kt
+@@ -0,0 +1,6 @@
++package nl.example.alarm
++
++class MomentPolicyTest {
++    @Test
++    fun `works`() = assertTrue(true)
++}
+diff --git a/test/alarm/StatusListenerTest.kt b/test/alarm/StatusListenerTest.kt
+new file mode 100644
+index 0000000..aaaa413
+--- /dev/null
++++ b/test/alarm/StatusListenerTest.kt
+@@ -0,0 +1,6 @@
++package nl.example.alarm
++
++class StatusListenerTest {
++    @Test
++    fun `works`() = assertTrue(true)
++}
+diff --git a/element/status/LegacyStatus.kt b/element/status/LegacyStatus.kt
+deleted file mode 100644
+index aaaa414..0000000
+--- a/element/status/LegacyStatus.kt
++++ /dev/null
+@@ -1,5 +0,0 @@
+-package nl.example.element.status
+-
+-class LegacyStatus {
+-    fun apply(change: StatusChange) = Unit
+-}
+diff --git a/element/status/LegacyStatusMapper.kt b/element/status/LegacyStatusMapper.kt
+deleted file mode 100644
+index aaaa415..0000000
+--- a/element/status/LegacyStatusMapper.kt
++++ /dev/null
+@@ -1,5 +0,0 @@
+-package nl.example.element.status
+-
+-class LegacyStatusMapper {
+-    fun apply(change: StatusChange) = Unit
+-}
+diff --git a/element/status/LegacyStatusStore.kt b/element/status/LegacyStatusStore.kt
+deleted file mode 100644
+index aaaa416..0000000
+--- a/element/status/LegacyStatusStore.kt
++++ /dev/null
+@@ -1,5 +0,0 @@
+-package nl.example.element.status
+-
+-class LegacyStatusStore {
+-    fun apply(change: StatusChange) = Unit
+-}
+diff --git a/element/status/LegacyStatusJob.kt b/element/status/LegacyStatusJob.kt
+deleted file mode 100644
+index aaaa417..0000000
+--- a/element/status/LegacyStatusJob.kt
++++ /dev/null
+@@ -1,5 +0,0 @@
+-package nl.example.element.status
+-
+-class LegacyStatusJob {
+-    fun apply(change: StatusChange) = Unit
+-}
+diff --git a/element/status/LegacyStatusQuery.kt b/element/status/LegacyStatusQuery.kt
+deleted file mode 100644
+index aaaa418..0000000
+--- a/element/status/LegacyStatusQuery.kt
++++ /dev/null
+@@ -1,5 +0,0 @@
+-package nl.example.element.status
+-
+-class LegacyStatusQuery {
+-    fun apply(change: StatusChange) = Unit
+-}
+diff --git a/element/status/LegacyStatusConfig.kt b/element/status/LegacyStatusConfig.kt
+deleted file mode 100644
+index aaaa419..0000000
+--- a/element/status/LegacyStatusConfig.kt
++++ /dev/null
+@@ -1,5 +0,0 @@
+-package nl.example.element.status
+-
+-class LegacyStatusConfig {
+-    fun apply(change: StatusChange) = Unit
+-}
+diff --git a/element/Element.kt b/element/Element.kt
+index aaaa41a..aaaa41b 100644
+--- a/element/Element.kt
++++ b/element/Element.kt
+@@ -10,3 +10,2 @@ class Element(
+     val id: String,
+-    val legacyStatus: LegacyStatus?,
+     val name: String,
+diff --git a/element/ElementService.kt b/element/ElementService.kt
+index aaaa41c..aaaa41d 100644
+--- a/element/ElementService.kt
++++ b/element/ElementService.kt
+@@ -10,3 +10,2 @@ class ElementService(
+     val id: String,
+-    val legacyStatus: LegacyStatus?,
+     val name: String,
+diff --git a/element/ElementRepository.kt b/element/ElementRepository.kt
+index aaaa41e..aaaa41f 100644
+--- a/element/ElementRepository.kt
++++ b/element/ElementRepository.kt
+@@ -10,3 +10,2 @@ class ElementRepository(
+     val id: String,
+-    val legacyStatus: LegacyStatus?,
+     val name: String,
+diff --git a/notify/MomentHandler.kt b/notify/MomentHandler.kt
+new file mode 100644
+index 0000000..aaaa420
+--- /dev/null
++++ b/notify/MomentHandler.kt
+@@ -0,0 +1,8 @@
++package nl.example.notify
++
++class MomentHandler(private val mailer: Mailer) {
++    @Subscribe
++    fun on(event: StatusMomentRecorded) {
++        mailer.send(event.moment.elementId)
++    }
++}
+diff --git a/notify/MomentMail.kt b/notify/MomentMail.kt
+new file mode 100644
+index 0000000..aaaa421
+--- /dev/null
++++ b/notify/MomentMail.kt
+@@ -0,0 +1,3 @@
++package nl.example.notify
++
++class MomentMail
+diff --git a/notify/MomentDigest.kt b/notify/MomentDigest.kt
+new file mode 100644
+index 0000000..aaaa422
+--- /dev/null
++++ b/notify/MomentDigest.kt
+@@ -0,0 +1,3 @@
++package nl.example.notify
++
++class MomentDigest
+diff --git a/notify/MomentTemplate.kt b/notify/MomentTemplate.kt
+new file mode 100644
+index 0000000..aaaa423
+--- /dev/null
++++ b/notify/MomentTemplate.kt
+@@ -0,0 +1,3 @@
++package nl.example.notify
++
++class MomentTemplate
+diff --git a/notify/MomentRecipients.kt b/notify/MomentRecipients.kt
+new file mode 100644
+index 0000000..aaaa424
+--- /dev/null
++++ b/notify/MomentRecipients.kt
+@@ -0,0 +1,3 @@
++package nl.example.notify
++
++class MomentRecipients
+diff --git a/notify/MomentThrottle.kt b/notify/MomentThrottle.kt
+new file mode 100644
+index 0000000..aaaa425
+--- /dev/null
++++ b/notify/MomentThrottle.kt
+@@ -0,0 +1,3 @@
++package nl.example.notify
++
++class MomentThrottle
+diff --git a/test/notify/MomentHandlerTest.kt b/test/notify/MomentHandlerTest.kt
+new file mode 100644
+index 0000000..aaaa426
+--- /dev/null
++++ b/test/notify/MomentHandlerTest.kt
+@@ -0,0 +1,3 @@
++package nl.example.notify
++
++class MomentHandlerTest
+diff --git a/test/notify/MomentDigestTest.kt b/test/notify/MomentDigestTest.kt
+new file mode 100644
+index 0000000..aaaa427
+--- /dev/null
++++ b/test/notify/MomentDigestTest.kt
+@@ -0,0 +1,3 @@
++package nl.example.notify
++
++class MomentDigestTest
+diff --git a/test/notify/MomentThrottleTest.kt b/test/notify/MomentThrottleTest.kt
+new file mode 100644
+index 0000000..aaaa428
+--- /dev/null
++++ b/test/notify/MomentThrottleTest.kt
+@@ -0,0 +1,3 @@
++package nl.example.notify
++
++class MomentThrottleTest
+diff --git a/generated/api/model01.ts b/generated/api/model01.ts
+new file mode 100644
+index 0000000..aaaa429
+--- /dev/null
++++ b/generated/api/model01.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model1 { id: string }
+diff --git a/generated/api/model02.ts b/generated/api/model02.ts
+new file mode 100644
+index 0000000..aaaa42a
+--- /dev/null
++++ b/generated/api/model02.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model2 { id: string }
+diff --git a/generated/api/model03.ts b/generated/api/model03.ts
+new file mode 100644
+index 0000000..aaaa42b
+--- /dev/null
++++ b/generated/api/model03.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model3 { id: string }
+diff --git a/generated/api/model04.ts b/generated/api/model04.ts
+new file mode 100644
+index 0000000..aaaa42c
+--- /dev/null
++++ b/generated/api/model04.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model4 { id: string }
+diff --git a/generated/api/model05.ts b/generated/api/model05.ts
+new file mode 100644
+index 0000000..aaaa42d
+--- /dev/null
++++ b/generated/api/model05.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model5 { id: string }
+diff --git a/generated/api/model06.ts b/generated/api/model06.ts
+new file mode 100644
+index 0000000..aaaa42e
+--- /dev/null
++++ b/generated/api/model06.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model6 { id: string }
+diff --git a/generated/api/model07.ts b/generated/api/model07.ts
+new file mode 100644
+index 0000000..aaaa42f
+--- /dev/null
++++ b/generated/api/model07.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model7 { id: string }
+diff --git a/generated/api/model08.ts b/generated/api/model08.ts
+new file mode 100644
+index 0000000..aaaa430
+--- /dev/null
++++ b/generated/api/model08.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model8 { id: string }
+diff --git a/generated/api/model09.ts b/generated/api/model09.ts
+new file mode 100644
+index 0000000..aaaa431
+--- /dev/null
++++ b/generated/api/model09.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model9 { id: string }
+diff --git a/generated/api/model10.ts b/generated/api/model10.ts
+new file mode 100644
+index 0000000..aaaa432
+--- /dev/null
++++ b/generated/api/model10.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model10 { id: string }
+diff --git a/generated/api/model11.ts b/generated/api/model11.ts
+new file mode 100644
+index 0000000..aaaa433
+--- /dev/null
++++ b/generated/api/model11.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model11 { id: string }
+diff --git a/generated/api/model12.ts b/generated/api/model12.ts
+new file mode 100644
+index 0000000..aaaa434
+--- /dev/null
++++ b/generated/api/model12.ts
+@@ -0,0 +1,2 @@
++// generated
++export interface Model12 { id: string }
+diff --git a/db/migrations/V40__status_moment.sql b/db/migrations/V40__status_moment.sql
+new file mode 100644
+index 0000000..aaaa435
+--- /dev/null
++++ b/db/migrations/V40__status_moment.sql
+@@ -0,0 +1,1 @@
++alter table status_moment add column v40 int;
+diff --git a/db/migrations/V41__status_moment.sql b/db/migrations/V41__status_moment.sql
+new file mode 100644
+index 0000000..aaaa436
+--- /dev/null
++++ b/db/migrations/V41__status_moment.sql
+@@ -0,0 +1,1 @@
++alter table status_moment add column v41 int;
+diff --git a/db/migrations/V42__status_moment.sql b/db/migrations/V42__status_moment.sql
+new file mode 100644
+index 0000000..aaaa437
+--- /dev/null
++++ b/db/migrations/V42__status_moment.sql
+@@ -0,0 +1,1 @@
++alter table status_moment add column v42 int;

@@ -7,34 +7,39 @@ import { fileURLToPath } from "node:url";
 
 import { parsePlan } from "../core/plan.js";
 import { lintPlan, formatIssues, lintSummary, hasErrors } from "../core/lint.js";
+import { parseInspection, documentType, prFromPath, storedDiffPath, inspectionPath } from "../core/inspection.js";
+import { lintInspection } from "../core/inspection-lint.js";
+import { parseDiff } from "../core/diffmap.js";
 import { themeFileText } from "../core/theme.js";
 import { assembleD2Input, d2Args, parseD2Output, postProcessSvg, rsvgArgs } from "../core/render.js";
 import { INSTALL_URLS, locateFonts, locateTools, runSearchSync } from "../core/tools.js";
 import { parseHits } from "../core/hits.js";
 import { openTabArgs } from "../core/open.js";
-import { skeletonPlan } from "../core/skeleton.js";
+import { skeletonPlan, skeletonInspection } from "../core/skeleton.js";
 
 const MOD_DIR = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..");
 const DEFAULT_PLAN = ".architect/plan.md";
 
-const USAGE = `Usage: architect <command> [plan] [options]
+const USAGE = `Usage: architect <command> [file] [options]
 
 Commands:
-  check [plan]              lint the plan (exit 1 on errors) [--json]
-  render [plan] --out <dir> write V1.svg/.png… per view so you can look at your diagrams [--light] [--scale N]
-  open [plan]               open the plan in Herdr's Plan tab [--dry-run]
-  init [plan]               write a skeleton plan [--force]
+  check [file]              lint the plan or inspection (exit 1 on errors) [--json]
+  render [file] --out <dir> write V1.svg/.png… per view so you can look at your diagrams [--light] [--scale N]
+  open [file]               open it in Herdr: a plan in the Plan tab, an inspection in its PR tab [--dry-run]
+  init [file]               write a skeleton plan [--force]
+  init --inspect <pr>       write a skeleton inspection of a pull request [--force]
   guide                     print the path of the authoring guide (AGENTS.md)
   setup                     link ~/.local/bin/architect and install the skill for your agents
 
-The plan defaults to ./${DEFAULT_PLAN}.`;
+The file defaults to ./${DEFAULT_PLAN}; --inspect <pr> means ./.architect/inspect-<pr>.md.
+An inspection is checked against the PR's diff stored next to it (inspect-<pr>.diff, from "gh pr diff <pr>").`;
 
 export function parseArgs(argv) {
   const opts = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--out" || a === "--scale") opts[a.slice(2)] = argv[++i];
-    else if (a.startsWith("--out=") || a.startsWith("--scale=")) { const [k, v] = a.slice(2).split("="); opts[k] = v; }
+    if (a === "--out" || a === "--scale" || a === "--inspect") opts[a.slice(2)] = argv[++i];
+    else if (a.startsWith("--out=") || a.startsWith("--scale=") || a.startsWith("--inspect=")) { const [k, v] = a.slice(2).split("="); opts[k] = v; }
     else if (a === "--json" || a === "--light" || a === "--dry-run" || a === "--force" || a === "--help" || a === "-h") opts[a.replace(/^-+/, "")] = true;
     else if (a.startsWith("-")) throw new UsageError(`Unknown option ${a}.`);
     else opts._.push(a);
@@ -73,9 +78,24 @@ function availableFonts() {
   return runSearchSync(locateFonts({ fcMatch: tools.fcMatch() }), run);
 }
 
-function readPlan(planPath) {
-  if (!existsSync(planPath)) throw new UsageError(`No plan at ${planPath}. Write one with "architect init" or pass its path.`);
-  return parsePlan(readFileSync(planPath, "utf8"));
+function missing(path) {
+  const pr = prFromPath(path);
+  return pr
+    ? new UsageError(`No inspection at ${path}. Write one with "architect init --inspect ${pr}" or pass its path.`)
+    : new UsageError(`No plan at ${path}. Write one with "architect init" or pass its path.`);
+}
+
+/** Reads a plan or an inspection, whichever the file is. Both have views, so render and open treat them alike. */
+function readDocument(path) {
+  if (!existsSync(path)) throw missing(path);
+  const text = readFileSync(path, "utf8");
+  return documentType(text) === "inspection" ? parseInspection(text) : { type: "plan", ...parsePlan(text) };
+}
+
+/** The PR's stored diff next to an inspection, parsed, or null when the agent has not stored it. */
+function readStoredDiff(inspectionFile) {
+  const path = storedDiffPath(inspectionFile);
+  return existsSync(path) ? parseDiff(readFileSync(path, "utf8")) : null;
 }
 
 /** Compiles every view with d2. Returns {facts, svgs} keyed by view id. */
@@ -107,9 +127,11 @@ function requireD2() {
 }
 
 function check(planPath, opts, out) {
-  const plan = readPlan(planPath);
-  const { facts } = compileViews(plan, { d2: requireD2() });
-  const issues = lintPlan(plan, facts);
+  const doc = readDocument(planPath);
+  const { facts } = compileViews(doc, { d2: requireD2() });
+  const issues = doc.type === "inspection"
+    ? lintInspection(doc, facts, { diff: readStoredDiff(planPath), diffPath: relative(process.cwd(), storedDiffPath(planPath)) || storedDiffPath(planPath), expectedPr: prFromPath(planPath) })
+    : lintPlan(doc, facts);
   if (opts.json) out.log(JSON.stringify({ plan: planPath, issues }, null, 2));
   else {
     for (const line of formatIssues(issues, relative(process.cwd(), planPath) || planPath)) out.log(line);
@@ -120,7 +142,7 @@ function check(planPath, opts, out) {
 
 function render(planPath, opts, out) {
   if (!opts.out) throw new UsageError("render needs --out <dir>, the folder to write the images to.");
-  const plan = readPlan(planPath);
+  const plan = readDocument(planPath);
   const fonts = availableFonts();
   const { facts, svgs } = compileViews(plan, { d2: requireD2(), dark: !opts.light, fonts });
   const dir = resolve(opts.out);
@@ -152,8 +174,9 @@ function render(planPath, opts, out) {
 }
 
 function open(planPath, opts, out) {
-  if (!existsSync(planPath)) throw new UsageError(`No plan at ${planPath}. Write one with "architect init" or pass its path.`);
-  const args = openTabArgs({ plan: planPath, terminal: process.env.HC_TERMINAL_ID ?? null, cwd: process.cwd() });
+  const doc = readDocument(planPath);
+  const name = doc.type === "inspection" ? (doc.pr ? `PR #${doc.pr}` : "Inspection") : "Plan";
+  const args = openTabArgs({ plan: planPath, terminal: process.env.HC_TERMINAL_ID ?? null, cwd: process.cwd(), name });
   if (opts["dry-run"]) { out.log(JSON.stringify(["herdr-app", ...args])); return 0; }
   const app = tools.herdrApp();
   if (!app) throw new UsageError("herdr-app is not installed or not on PATH.");
@@ -166,6 +189,14 @@ function open(planPath, opts, out) {
 function init(planPath, opts, out) {
   if (existsSync(planPath) && !opts.force) throw new UsageError(`${planPath} already exists. Pass --force to overwrite it.`);
   mkdirSync(dirname(planPath), { recursive: true });
+  if (opts.inspect) {
+    const pr = Number(opts.inspect);
+    const shown = relative(process.cwd(), planPath) || planPath;
+    const diff = relative(process.cwd(), storedDiffPath(planPath)) || storedDiffPath(planPath);
+    writeFileSync(planPath, skeletonInspection(pr));
+    out.log(`Wrote ${shown}. Store the PR's diff next to it (gh pr diff ${pr} > ${diff}), read the guide (architect guide), fill it in, then run architect check ${shown}.`);
+    return 0;
+  }
   writeFileSync(planPath, skeletonPlan());
   out.log(`Wrote ${planPath}. Read the guide (architect guide), fill it in, then run architect check.`);
   return 0;
@@ -245,7 +276,8 @@ export function main(argv, out = { log: (s) => console.log(s), err: (s) => conso
     if (!command || opts.help || opts.h) { out.log(USAGE); return command || opts.help || opts.h ? 0 : 2; }
     const fn = COMMANDS[command];
     if (!fn) throw new UsageError(`Unknown command "${command}".\n${USAGE}`);
-    return fn(resolve(plan ?? DEFAULT_PLAN), opts, out);
+    if (opts.inspect !== undefined && !/^[1-9]\d*$/.test(String(opts.inspect))) throw new UsageError(`--inspect needs a pull request number, such as --inspect 412.`);
+    return fn(resolve(plan ?? (opts.inspect ? inspectionPath(opts.inspect) : DEFAULT_PLAN)), opts, out);
   } catch (e) {
     if (e instanceof UsageError) { out.err(e.message); return 2; }
     throw e;

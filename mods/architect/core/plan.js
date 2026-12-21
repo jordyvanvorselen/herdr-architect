@@ -12,7 +12,7 @@ function canonicalSection(name) {
 }
 
 /** Splits text into lines tagged with whether they sit inside a fenced code block. */
-function scanLines(text) {
+export function scanLines(text) {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const out = [];
   let fence = null;
@@ -35,7 +35,7 @@ function splitList(value) {
   return value.split(/[,;]/).map((s) => s.trim().replace(/^\`|\`$/g, "")).filter(Boolean);
 }
 
-function proseOf(lines) {
+export function proseOf(lines) {
   return lines.map((l) => l.raw).join("\n").replace(/^\n+|\s+$/g, "");
 }
 
@@ -56,7 +56,8 @@ function parseDecision(block, index) {
   return { id: written ? `D${+written[1]}` : `D${index + 1}`, question: heading, options, context: proseOf(context), line: block.line };
 }
 
-function parseView(block, index) {
+/** One "### <Kind>: <claim>" block of a Views section; shared by plans and inspections. */
+export function parseView(block, index) {
   const colon = block.heading.indexOf(":");
   const kind = (colon >= 0 ? block.heading.slice(0, colon) : block.heading).trim();
   const title = colon >= 0 ? block.heading.slice(colon + 1).trim() : "";
@@ -129,7 +130,7 @@ function parseRisks(body) {
 }
 
 /** Groups section body lines into "### " blocks (outside code fences). */
-function subBlocks(body) {
+export function subBlocks(body) {
   const blocks = [];
   for (const l of body) {
     const m = !l.inFence && !l.fenceOpen && /^###\s+(.*?)\s*#*\s*$/.exec(l.raw);
@@ -144,24 +145,8 @@ function subBlocks(body) {
  * Returns {title, titleLine, goal, sections: [{name, canonical, line}], decisions, views, steps, risks}.
  */
 export function parsePlan(text) {
-  const lines = scanLines(String(text ?? ""));
-  let title = null, titleLine = null;
-  const goalLines = [];
-  const sections = [];
-  let section = null;
-  for (const l of lines) {
-    const code = l.inFence || l.fenceOpen || l.fenceClose;
-    const h1 = !code && /^#\s+(.*?)\s*#*\s*$/.exec(l.raw);
-    const h2 = !code && /^##\s+(.*?)\s*#*\s*$/.exec(l.raw);
-    if (h1 && title === null && !sections.length) { title = h1[1]; titleLine = l.n; continue; }
-    if (h2) {
-      section = { name: h2[1], canonical: canonicalSection(h2[1]), line: l.n, body: [] };
-      sections.push(section);
-      continue;
-    }
-    if (section) section.body.push(l);
-    else if (!code && /^>\s?/.test(l.raw)) goalLines.push(l.raw.replace(/^>\s?/, "").trim());
-  }
+  const { title, titleLine, preamble, sections } = splitDocument(text, canonicalSection);
+  const goalLines = quoteLines(preamble).map((l) => l.text);
   const goalText = goalLines.join(" ").trim();
   const goal = goalText ? goalText.replace(/^goal\s*:\s*/i, "") : null;
   const bodyOf = (name) => sections.find((s) => s.canonical === name)?.body ?? [];
@@ -175,6 +160,39 @@ export function parsePlan(text) {
     steps: parseSteps(bodyOf("Steps")),
     risks: parseRisks(bodyOf("Risks")),
   };
+}
+
+/**
+ * Splits a document into its "# " title, the lines before the first "## " section, and the sections with their body lines.
+ * `canonical(name)` maps a section heading to the name the document type knows, or null.
+ */
+export function splitDocument(text, canonical) {
+  const lines = scanLines(String(text ?? ""));
+  let title = null, titleLine = null;
+  const preamble = [];
+  const sections = [];
+  let section = null;
+  for (const l of lines) {
+    const code = l.inFence || l.fenceOpen || l.fenceClose;
+    const h1 = !code && /^#\s+(.*?)\s*#*\s*$/.exec(l.raw);
+    const h2 = !code && /^##\s+(.*?)\s*#*\s*$/.exec(l.raw);
+    if (h1 && title === null && !sections.length) { title = h1[1]; titleLine = l.n; continue; }
+    if (h2) {
+      section = { name: h2[1], canonical: canonical(h2[1]), line: l.n, body: [] };
+      sections.push(section);
+      continue;
+    }
+    if (section) section.body.push(l);
+    else preamble.push(l);
+  }
+  return { title, titleLine, preamble, sections };
+}
+
+/** The "> " quote lines among scanned lines, outside code, without their marker. */
+export function quoteLines(lines) {
+  return lines
+    .filter((l) => !(l.inFence || l.fenceOpen || l.fenceClose) && /^>\s?/.test(l.raw))
+    .map((l) => ({ text: l.raw.replace(/^>\s?/, "").trim(), line: l.n }));
 }
 
 /** A short stable key for a plan path, here or on another machine: the name of the mod's data folder for that plan. */
