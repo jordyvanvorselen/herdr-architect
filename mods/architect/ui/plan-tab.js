@@ -4,6 +4,7 @@ import {
   nextCommand, checking, readTextFile, window as appWindow,
 } from "herdr";
 import { parsePlan, planKey } from "../core/plan.js";
+import { documentType } from "../core/inspection.js";
 import { lintPlan } from "../core/lint.js";
 import { themeFileText } from "../core/theme.js";
 import { renderScaleForZoom, shortHash } from "../core/render.js";
@@ -24,9 +25,10 @@ import { subscribe } from "./bus.js";
 import { renderTab } from "./layout.js";
 
 export class PlanTab {
-  init(view, cx) {
+  init(view, cx, path = null) {
     this.view = view;
     const p = props() ?? {};
+    const docPath = path ?? p.plan ?? null;
     this.debug = p.debug === true;
     this.terminal = p.terminal || null;
     this.cwd = p.cwd || null;
@@ -46,7 +48,7 @@ export class PlanTab {
     this.handle = cx.focus_handle();
     this.sideScroll = ScrollHandle.new();
     this.candidates = null;
-    if (p.plan) this.usePlan(p.plan);
+    if (docPath) this.usePlan(docPath);
     else this.status = "noplan";
     if (checking()) return;
     if (this.planPath) this.locate(cx);
@@ -54,7 +56,10 @@ export class PlanTab {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        await this.command(c, cx);
+        // After the tab was handed to the other document type, commands go to the face that took over.
+        const face = this.closed ? this.view.face : this;
+        if (face === this && this.closed) continue;
+        await face?.command?.(c, cx);
         cx.notify();
       }
     });
@@ -111,7 +116,7 @@ export class PlanTab {
     cx.spawn(async (cx) => {
       await ensureDir(this.rendersDir);
       await ensureDir(this.dataDir + "/snapshots");
-      this.session = parseSession(await readText(this.dataDir + "/state.json"));
+      this.session = this.readSession(await readText(this.dataDir + "/state.json"));
       this.classes = await readText(MOD_DIR() + "/d2/classes.d2");
       this.tools = await probeTools();
       // Test hook: props {debug: true, simulate: "no-d2" | "no-rsvg"} stands in for an uninstalled tool.
@@ -141,6 +146,7 @@ export class PlanTab {
   poll(cx) {
     cx.spawn(async (cx) => {
       for (;;) {
+        if (this.closed) return;
         await cx.sleep(appWindow()?.visible === false ? 10000 : 2500);
         const before = this.readError;
         const text = await this.readPlan();
@@ -151,10 +157,15 @@ export class PlanTab {
     });
   }
 
+  readSession(text) {
+    return parseSession(text);
+  }
+
   watch(cx) {
     if (this.machine) return this.poll(cx);
     cx.spawn(async (cx) => {
       for (;;) {
+        if (this.closed) return;
         try {
           this.pending = watchFolder(this.planDir);
           const paths = await this.pending;
@@ -186,6 +197,7 @@ export class PlanTab {
       cx.notify();
       return;
     }
+    if (documentType(text) === "inspection" && this.view.adopt) { this.view.adopt("inspection", this.planPath, cx); return; }
     const themeText = this.themeText();
     if (!force && text === this.text && themeText === this.lastTheme) return;
     this.text = text;
@@ -572,6 +584,7 @@ export class PlanTab {
   }
 
   close() {
+    this.closed = true;
     this.pending?.cancel?.();
     this.inbox?.close();
   }
@@ -581,6 +594,10 @@ export class PlanTab {
       this.reloadingTheme = true;
       cx.spawn(async (cx) => { await this.load(cx); this.reloadingTheme = false; });
     }
-    return renderTab(this, theme(), cx);
+    return this.draw(theme(), cx);
+  }
+
+  draw(t, cx) {
+    return renderTab(this, t, cx);
   }
 }

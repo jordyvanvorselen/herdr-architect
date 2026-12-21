@@ -1,9 +1,11 @@
 # Architect
 
 If `~/.config/herdr-app/data/architect/AGENTS.local.md` exists, read it first:
-the person's standing preferences for plans (how much detail, which views they
-like, naming habits). Architect never writes it, and neither do you, unless the
-person asks you to record a preference there.
+the person's standing preferences for plans and inspections (how much detail,
+which views they like, naming habits, which reviewer to run). Then read
+`<worktree>/.architect/AGENTS.local.md` if it exists: this project's
+preferences, which win where the two differ. Architect never writes either
+file, and neither do you, unless the person asks you to record a preference.
 
 Architect is **a review loop for architecture plans, inside Herdr**. You write
 a plan as one Markdown file with D2 diagrams. The person opens it in a Plan
@@ -15,6 +17,11 @@ approves, you implement the steps.
 Use it when the person asks for a plan, a design or an architecture proposal
 before code is written. The plan is for a person deciding, not for you
 remembering.
+
+Architect also **inspects pull requests**: `/inspect <pr>` turns a PR into
+diagrams and triaged findings that the person reviews and publishes from an
+Inspection tab. Everything about that is in "Inspections" at the end; the
+visual vocabulary and the view rules are shared.
 
 ## The loop
 
@@ -34,7 +41,8 @@ remembering.
 ## Two sides
 
 - **`architect`**, the CLI (`check`, `render`, `open`, `init`, `guide`), linked to
-  `~/.local/bin/architect`. Every command defaults to `./.architect/plan.md`.
+  `~/.local/bin/architect`. Every command defaults to `./.architect/plan.md`;
+  `--inspect <pr>` means `./.architect/inspect-<pr>.md`.
   `architect guide` prints the path of this file; `reference/` and `examples/`
   sit next to it.
 - **The Plan tab**, the Architect mod in Herdr: it renders each view in the
@@ -96,7 +104,11 @@ view. Render to a folder outside `.architect/`: the tab watches that folder.
 |---|---|---|
 | `<worktree>/.architect/plan.md` | the plan, the only file you edit | you |
 | `<worktree>/.architect/review.md` | the last review the person sent | the tab, overwritten per send |
+| `<worktree>/.architect/inspect-<pr>.md` | an inspection of a pull request | you |
+| `<worktree>/.architect/inspect-<pr>.diff` | the PR's diff, from `gh pr diff <pr>` | you |
+| `<worktree>/.architect/inspect-<pr>.published.md` | what the tab published in every round, with thread ids | the tab, added to after each publish |
 | `~/.config/herdr-app/data/architect/AGENTS.local.md` | the person's standing preferences | the person |
+| `<worktree>/.architect/AGENTS.local.md` | this project's preferences | the person |
 | `~/.config/herdr-app/data/architect/<plan-key>/` | renders, `snapshots/v<N>.md`, `state.json` (version, draft comments, chosen options) | the tab; don't edit |
 | `~/.config/herdr-app/mods/architect/` | the mod, this guide, `reference/`, `examples/`, `d2/classes.d2` | the installer; never write here |
 
@@ -370,3 +382,306 @@ revise `plan.md`, and ask for another review instead of drifting from it.
 - A view with nothing to show is noise: leave it out.
 - One plan per worktree, one file, revised in place.
 - After `architect open`, wait. The review comes to you.
+
+# Inspections
+
+An **inspection** turns a pull request into diagrams for the person reviewing
+it. You draw what the PR does to the structure, run a reviewer to find
+problems, and triage what it finds. The person opens it in the Inspection tab,
+skims the views, comments on modules, files and classes, keeps or dismisses
+your findings, and publishes everything as one GitHub review with one button.
+When the author has pushed, `/inspect <pr>` again checks every published comment
+against the new code.
+
+Two passes meet in one place. **The person's pass is structure**: naming, what
+belongs in which module, the use of events. Their comments are about a thing,
+rarely about a line. **Your pass is correctness**: bugs, by the reviewer the
+project chooses. Draw for their pass; find and triage for yours.
+
+## The loop, round 1
+
+1. Read the preferences (see "Preferences"). Note which reviewer they name.
+2. Fetch the PR and store its diff next to the inspection:
+   `gh pr view <pr> --json number,title,body,baseRefName,headRefName,headRefOid,files`
+   and `gh pr diff <pr> > .architect/inspect-<pr>.diff`. `check` and the tab read
+   the changed files, their lines and where a comment can land from that file,
+   so neither goes online. Write `headRefOid`, the full sha, into the header as
+   `commit <sha>`: comments are placed on that version of the code. Read it
+   again after storing the diff; if it moved, store both again.
+3. Get the PR's code and read it (see "Reading the code").
+4. `architect init --inspect <pr>` writes a skeleton when there is none. Write
+   the views: a module map first, then what this PR needs.
+5. Run the reviewer named in the preferences. With none named, review the PR
+   yourself and say so in the inspection's opening line.
+6. Triage every finding: is it real, what happens if it stays, how big is the
+   fix. Write each one as the comment that would be published.
+7. `architect check --inspect <pr>`: fix every error, and every warning you
+   can't argue away.
+8. `architect render --inspect <pr> --out "${TMPDIR:-/tmp}/architect-<pr>"` and
+   **look at each PNG** (see "Seeing your diagrams"). Fix, check again.
+9. `architect open --inspect <pr>` from your own terminal. Say in one line that
+   the inspection is open, then **stop**.
+
+Nothing comes back to your terminal. The person publishes from the tab, with
+their own `gh` login, after a confirmation that shows every comment and where
+it lands. If they ask you in the terminal to change the inspection, revise the
+same file and keep its ids: their keep and dismiss choices hang on `F1`, `F2`…
+
+## The loop, round 2
+
+The author pushed and replied; the person runs `/inspect <pr>` again.
+
+1. Read `.architect/inspect-<pr>.published.md`: what the tab posted in every
+   round so far (it accumulates; each entry names its round), where it landed
+   and each thread id. Read the threads and the author's replies, the
+   commits since the last round, and store the diff again
+   (`gh pr diff <pr> > .architect/inspect-<pr>.diff`). The read-only GraphQL
+   query for the threads is in `reference/review-vs-actual.md`.
+2. Revise the same `inspect-<pr>.md`: set `round 2` and the new head's
+   `commit <sha>` in the header, add a
+   **Review vs actual** view as `V1`, update the other views for the new code
+   (same ids), and add `## Published` with one entry per published comment:
+   its thread, the reply, what the code shows, and a verdict. Copy each `C…`
+   entry from `published.md` as it is and add `verdict`, `reply` and `actual`
+   to its fields, above the quote; the record's extra fields may stay.
+3. List the threads the person started on GitHub directly too (the first
+   comment is theirs and `published.md` doesn't have the thread), with the
+   line "Written on GitHub directly, not from the tab." Threads other people
+   started are context; never list or judge them.
+4. New code since the last round gets findings, as in round 1. Finding ids may
+   start again at `F1`: the tab starts every round's decisions fresh.
+5. Check, render, look, open, stop.
+
+## What you can and can't do
+
+You can: draw any number of views of any kind, decide what counts as a module
+when the preferences don't say, set noise aside, run any reviewer skill, triage
+its findings (including "this is not a problem"), propose where every comment
+lands, write the text of your findings, and read GitHub with read-only `gh`
+calls.
+
+You can't: publish, approve, reply, resolve, or post anything to GitHub. No
+`gh pr review`, no `gh pr comment`, no `gh api` call that writes. The tab
+does all of it when the person presses Publish, and shows them first exactly
+what will be posted. You also can't see, triage, rewrite or shorten the
+person's own comments: they live in the tab and are published exactly as
+written. Under `## Published` you quote what was posted, word for word. Don't
+edit `.architect/inspect-<pr>.published.md` or the tab's state, don't delete a
+finding to hide it (triage it `no`: the person can spot-check it), and don't
+write either preferences file.
+
+## Preferences
+
+Preferences are prose the person writes. Read both, in this order; the project
+file wins where they differ:
+
+1. `~/.config/herdr-app/data/architect/AGENTS.local.md`: the person's standing
+   preferences, for plans and inspections.
+2. `<worktree>/.architect/AGENTS.local.md`: this project's.
+
+Lines you will find there: "Use the review-pr skill to find problems",
+"Modules are the Spring Modulith modules", "Set aside everything under
+generated/", "Check out PRs in a new worktree". **The reviewer is named in
+prose**: run the skill or tool it names, as it says. When none is named, use
+whatever review ability you have and say so in the opening line: "No reviewer
+skill is named in your preferences, so these findings come from my own
+review." When one is named, say which: "Findings by the review-pr skill."
+
+## Reading the code
+
+How you get the PR's code is up to you and the preferences: a checkout in the
+current worktree, a new worktree, or reading through `gh`. Never switch the
+branch of a worktree the person is working in, or check out over uncommitted
+work, without asking. A separate worktree is the safe default:
+`git fetch origin pull/<pr>/head:pr-<pr>` and `git worktree add ../pr-<pr> pr-<pr>`.
+Wherever you read the code, write the inspection in the worktree you run in,
+where `architect open` runs.
+
+## The inspection file
+
+`<worktree>/.architect/inspect-<pr>.md`, one per PR, next to `plan.md` and other
+inspections. The diff you stored sits beside it as `inspect-<pr>.diff`.
+
+````markdown
+# PR #<n>: <PR title>
+
+> Base: <branch> · Head: <branch> · commit <head sha> · <n> files · round <n>
+> <opening line: which reviewer found the problems; what is set aside>
+
+## Views
+### Module map: <title that states the claim>
+<optional prose: one to three sentences>
+```d2
+<structure and classes only>
+```
+- anchor <d2 id>: <level> <path>[#symbol][:line]
+- files <d2 id>: <paths or globs>
+- aside <d2 id>: <paths or globs>
+
+### Plan vs actual: <claim>
+```d2
+<the approved plan's view>
+```
+- verdict <d2 id>: <verdict>[, <note>]
+
+## Findings
+### F1: <the problem in a few words>
+- anchor: <level> <path>[#symbol][:line]
+- object: <d2 id>
+- real: <yes|no|unsure>, <one line of evidence>
+- unfixed: <what happens if it stays, one sentence>
+- fix: ~<n> lines
+<the comment as it would be published>
+
+## Published
+### C1: <where it was posted>
+- thread: <GitHub thread id>
+- verdict: <verdict>
+- reply: <the author's reply, one line>
+- actual: <what the code shows now>
+- anchor: <level> <path>[#symbol][:line]
+- object: <d2 id>
+> <the comment exactly as it was posted>
+````
+
+- Sections in this order. `Views` is required; `Findings` is optional (a PR can
+  be clean); `Published` only from round 2 on.
+- The header line is parsed: keep its parts and the `·` separators. The file
+  count is the stored diff's. `commit` is the full `headRefOid` the diff came
+  from. When the PR's head has moved past an abbreviated or missing sha, the tab
+  won't publish and asks for `/inspect` again; with the full sha it places the
+  comments on the version you inspected and says so.
+- Views follow the plan rules: one d2 block, a kind and a claim, classes only,
+  every arrow labelled, at most 9 shapes.
+- **Anchors, verdicts and file groups are list lines after the d2 block, never
+  inside it**: d2 would read `anchor:` as a child shape.
+- Ids: views `V1…` by position, findings `F1…` and published comments `C1…` as
+  you number them, objects by d2 id. Keep them stable across revisions and
+  rounds; the tab's state and the "since round 1" outlines hang on them.
+- A finding's fields come first, then its text. Everything after the fields is
+  published, Markdown included.
+
+## Anchors
+
+An anchor says where a comment lands on GitHub. Every published comment lands
+somewhere in the diff, so every comment has a thread that can be answered and
+resolved.
+
+| Level | Write | Lands on GitHub as |
+|---|---|---|
+| `module` | `module src/orders/OrderService.kt` (a file or a folder) | a comment on the file you name: the most logical place for the module |
+| `file` | `file src/orders/OrderPlaced.kt` | a file-level comment |
+| `symbol` | `symbol src/orders/OrderService.kt#placeOrder` | inline on its declaration; file-level, naming it, when the declaration is not in the diff |
+| `line` | `line src/orders/OrderService.kt:42` | inline on that line |
+
+- A line number is the line after the change (`42` or `R42`). For a removed
+  line, the line before it, with `L`: `line checkout/services.py:L20`.
+- Name one line, not a range. A line outside the diff is an error in `check`:
+  GitHub would only take it as a file-level comment.
+- **The most logical landing place for a module comment** is where a reader of
+  the module starts: the file that defines it (`package-info.java`, `apps.py`,
+  `index.ts`, the build file) when the PR changes it, else its central changed
+  class. Never a test, a generated file or a file that only moved.
+- Give every box an anchor; give module boxes a `files` line too. The person
+  sees the landing place in the comment popup and can pick another file of the
+  module there.
+- An object without an anchor can still be clicked; its comment lands on the
+  object's first changed file. Anchor it yourself: you know better.
+
+## Findings and triage
+
+Run the reviewer, then triage **every** finding before it reaches the file.
+The person decides what is published; you decide what they have to look at.
+
+- `real`: `yes`, `no` or `unsure`, then one line of evidence you checked in
+  the code. **Triage honestly.** `no` findings start dismissed in the tab and
+  collapse into one counted group the person can spot-check; keep them in the
+  file with the evidence that clears them. `unsure` sorts first: it asks for
+  the person's judgement, so say exactly what you could not settle.
+- `unfixed`: what happens if it stays, in one sentence, in terms of users or
+  operators ("status changes are lost after one failed delivery"), not code.
+- `fix`: a rough line count (`~15 lines`).
+- `anchor`: where the fix goes, usually a line. `object`: the box the tab badges.
+- **The text is the comment as it will be published, in the person's voice**:
+  short, concrete and kind. Name the code, say what happens, ask or suggest one
+  change. One problem per finding. No "the AI found", no severity labels, no
+  preamble. A question when you are not sure ("Is `attempt` zero-based
+  here?"), a suggestion when you are ("Could this publish after the commit?").
+- Drift from an approved plan is a finding too, with `- verdict: <plan verdict>`
+  in place of the three triage fields (`reference/plan-vs-actual.md`).
+
+## Choosing views
+
+| Kind | Question it answers | Include when | Page |
+|---|---|---|---|
+| Module map | which modules change, how much, how do they depend on each other? | always, as V1 (round 1) | `reference/module-map.md` |
+| Module map › <module> | what changes inside this module? | a large PR, for the modules that need a closer look | `reference/module-map.md` |
+| Events | who sends and who listens to the events this PR touches? | events, signals, messages or listeners change | `reference/events.md` |
+| How it flows | what happens, in order, on the path the PR changes? | a call path changes, or a finding lives in the order | `reference/how-it-flows.md` |
+| Plan vs actual | was it built as the approved plan says? | the PR implements an architect plan | `reference/plan-vs-actual.md` |
+| Review vs actual | was each published comment fixed as the author says? | round 2 and later, as V1 | `reference/review-vs-actual.md` |
+| anything else | a question none of these answer | the review hinges on it | `reference/inventing-views.md` |
+
+A small PR has one or two views. A large one has an overview, two or three
+detail views and an events or flow view. There is no advice about PR size: a
+large PR is the author's choice; your job is to make it reviewable.
+
+## Strong recommendations
+
+- **Module map first.** It is what the person reads first and comments on most.
+- **Two levels above about 9 boxes**: an overview with one box per module, then
+  `Module map › <module>` detail views for the modules that need one.
+- **Counts on module boxes**, as label text: `"alarm\n14 files + 8 tests · +980 −40\n9 new · 5 changed"`.
+  **Tests are a second count**, so they stay next to what they test.
+- **Moves are labelled arrows**: `element -> alarm: moved 6 files {class: changed}`.
+  There is no `moved` class. Files that moved unchanged collapse into one text line.
+- **Set noise aside** in one dashed, counted box (`{style.stroke-dash: 4}` with
+  `- aside <id>: <globs>`): generated code, migrations, lock files, pure
+  renames. Its files stay listed in the tab; nothing is hidden.
+- **Every changed file has a home**: a box's `files` or anchor, or the
+  set-aside box. `check` warns about the rest.
+- **Titles state a claim**: "Payments leave checkout and report back through
+  signals", never "Module map" or "Overview". The person reads the title, then
+  checks the picture against it.
+- **Mark what changed** with `new`, `changed` and `removed`, exactly as in a plan.
+- **Name boxes as the code does**, so the person can find each one.
+- **Keep ids stable across rounds**, and reuse round 1's ids in Review vs actual.
+- **Look at your renders** before you open the tab.
+
+## What the check checks for inspections
+
+Everything a plan's views get (compiles, budget, labelled arrows, known
+classes, a title that states a claim), plus:
+
+| Check | Level |
+|---|---|
+| title not `# PR #<n>: <title>`; a number that doesn't match the file name | error; warn |
+| header line missing or lacking base, head, file count or round | warn |
+| sections unknown, twice or out of order; `Views` missing or empty | warn / error |
+| no stored diff (anchors and files are then not checked) | warn |
+| an anchor whose path the PR doesn't change, or whose line the diff doesn't show | error |
+| a symbol anchor whose symbol the diff never mentions (it lands file-level) | warn |
+| anchors, verdicts or file groups on an object the view doesn't have | error |
+| a changed file in no anchor, `files` group or set-aside group | warn |
+| a finding without `real`, `unfixed` or `fix`, or `real` not starting with yes, no or unsure | error |
+| a finding without text, or with no anchor and no object | error |
+| a finding's `object` in no view | error |
+| a verdict that isn't one of its view kind's four, or on a view without verdicts | error |
+| round 2: a published comment without verdict, thread or quote | warn |
+
+## Check before you finish
+
+```sh
+architect check --inspect <pr> && architect render --inspect <pr> --out "${TMPDIR:-/tmp}/architect-<pr>"
+```
+
+Then look at every PNG and ask: does V1 alone tell the person what this PR does
+to the structure? Can they find every box in the code? Would they publish each
+finding's text as written? Is every `no` backed by evidence, and does every
+`unsure` say what is unsure? Only then `architect open --inspect <pr>`, and stop.
+
+`examples/` has three full inspections, each with its stored diff:
+`inspect-rate-limiter` (small, with Plan vs actual against the
+`rate-limit-gateway` plan), `inspect-payments-split` (large: overview, a detail
+view, events, a set-aside box and moves) and `inspect-mute-channels` (round 2,
+with Review vs actual).

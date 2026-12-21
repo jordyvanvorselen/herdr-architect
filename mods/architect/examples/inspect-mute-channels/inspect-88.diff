@@ -1,0 +1,180 @@
+diff --git a/db/migrations/20261201_add_muted_channels.sql b/db/migrations/20261201_add_muted_channels.sql
+new file mode 100644
+index 0000000..23a8eed
+--- /dev/null
++++ b/db/migrations/20261201_add_muted_channels.sql
+@@ -0,0 +1 @@
++alter table users add column muted_channels jsonb;
+diff --git a/scripts/backfill-muted-channels.ts b/scripts/backfill-muted-channels.ts
+new file mode 100644
+index 0000000..ab2a472
+--- /dev/null
++++ b/scripts/backfill-muted-channels.ts
+@@ -0,0 +1,11 @@
++import { db } from "../src/db";
++
++async function main() {
++  const users = await db.many("select id from users where muted_channels is null");
++  for (const user of users) {
++    await db.none("update users set muted_channels = '[]' where id = $1", [user.id]);
++  }
++  console.log(`backfilled ${users.length} users`);
++}
++
++main().then(() => process.exit(0));
+diff --git a/src/notifications/dispatcher.ts b/src/notifications/dispatcher.ts
+index 20b77cd..3444f07 100644
+--- a/src/notifications/dispatcher.ts
++++ b/src/notifications/dispatcher.ts
+@@ -1,5 +1,6 @@
+ import type { Queue } from "../queue";
+ import { Category, Channel } from "./channels";
++import { PreferenceStore } from "./preferences";
+ import { render } from "./templates";
+ 
+ export interface Notification {
+@@ -10,10 +11,14 @@ export interface Notification {
+ }
+ 
+ export class Dispatcher {
+-  constructor(private readonly queue: Queue) {}
++  constructor(
++    private readonly queue: Queue,
++    private readonly preferences: PreferenceStore,
++  ) {}
+ 
+   async send(notification: Notification, channels: Channel[]): Promise<void> {
+     for (const channel of channels) {
++      if (await this.preferences.isMuted(notification.userId, channel)) continue;
+       const body = render(notification.template, channel, notification.data);
+       await this.queue.add(`deliver-${channel}`, { userId: notification.userId, body });
+     }
+diff --git a/src/notifications/preferences/channel-mute.ts b/src/notifications/preferences/channel-mute.ts
+new file mode 100644
+index 0000000..63b7d51
+--- /dev/null
++++ b/src/notifications/preferences/channel-mute.ts
+@@ -0,0 +1,13 @@
++import type { Channel } from "../channels";
++
++/** A user's choice to stop receiving anything on one channel, until an optional date. */
++export class MuteRule {
++  constructor(
++    readonly channel: Channel,
++    readonly until: Date | null = null,
++  ) {}
++
++  activeAt(now: Date): boolean {
++    return this.until === null || now < this.until;
++  }
++}
+diff --git a/src/notifications/preferences/index.ts b/src/notifications/preferences/index.ts
+new file mode 100644
+index 0000000..30bddb5
+--- /dev/null
++++ b/src/notifications/preferences/index.ts
+@@ -0,0 +1,2 @@
++export { MuteRule } from "./channel-mute";
++export { PreferenceStore } from "./preference-store";
+diff --git a/src/notifications/preferences/preference-store.ts b/src/notifications/preferences/preference-store.ts
+new file mode 100644
+index 0000000..711693c
+--- /dev/null
++++ b/src/notifications/preferences/preference-store.ts
+@@ -0,0 +1,22 @@
++import type { Db } from "../../db";
++import { MuteRule } from "./channel-mute";
++
++export class PreferenceStore {
++  constructor(private readonly db: Db) {}
++
++  async mutes(userId: string): Promise<MuteRule[]> {
++    const row = await this.db.one("select muted_channels from users where id = $1", [userId]);
++    return (row.muted_channels ?? []).map((m: { channel: string; until: string | null }) =>
++      new MuteRule(m.channel as never, m.until ? new Date(m.until) : null),
++    );
++  }
++
++  async isMuted(userId: string, channel: string): Promise<boolean> {
++    const now = new Date();
++    return (await this.mutes(userId)).some((m) => m.channel === channel && m.activeAt(now));
++  }
++
++  async setMutes(userId: string, mutes: MuteRule[]): Promise<void> {
++    await this.db.none("update users set muted_channels = $2 where id = $1", [userId, JSON.stringify(mutes)]);
++  }
++}
+diff --git a/src/notifications/routes.ts b/src/notifications/routes.ts
+index e1f63d8..8b3a410 100644
+--- a/src/notifications/routes.ts
++++ b/src/notifications/routes.ts
+@@ -1,10 +1,21 @@
+ import { Router } from "express";
+ 
+ import { requireUser } from "../auth";
++import { db } from "../db";
+ import { listRecent } from "./history";
++import { MuteRule, PreferenceStore } from "./preferences";
+ 
+ export const notificationRoutes = Router();
++const preferences = new PreferenceStore(db);
+ 
+ notificationRoutes.get("/me/notifications", requireUser, async (req, res) => {
+   res.json(await listRecent(req.user.id));
+ });
++
++notificationRoutes.put("/me/notifications/mutes", requireUser, async (req, res) => {
++  const mutes = req.body.mutes.map((m: { channel: string; until?: string }) =>
++    new MuteRule(m.channel as never, m.until ? new Date(m.until) : null),
++  );
++  await preferences.setMutes(req.user.id, mutes);
++  res.status(204).end();
++});
+diff --git a/test/notifications/dispatcher.test.ts b/test/notifications/dispatcher.test.ts
+index c99ad82..8bfb4ca 100644
+--- a/test/notifications/dispatcher.test.ts
++++ b/test/notifications/dispatcher.test.ts
+@@ -2,15 +2,24 @@ import { describe, expect, it } from "vitest";
+ 
+ import { Category, Channel } from "../../src/notifications/channels";
+ import { Dispatcher } from "../../src/notifications/dispatcher";
+-import { fakeQueue } from "../fakes";
++import { fakePreferences, fakeQueue } from "../fakes";
+ 
+ describe("Dispatcher", () => {
+   it("queues one delivery per channel", async () => {
+     const queue = fakeQueue();
+-    await new Dispatcher(queue).send(
++    await new Dispatcher(queue, fakePreferences()).send(
+       { userId: "u1", category: Category.Orders, template: "shipped", data: {} },
+       [Channel.Email, Channel.Push],
+     );
+     expect(queue.jobs.map((j) => j.name)).toEqual(["deliver-email", "deliver-push"]);
+   });
++
++  it("queues nothing on a channel the user muted", async () => {
++    const queue = fakeQueue();
++    await new Dispatcher(queue, fakePreferences({ u1: [Channel.Email] })).send(
++      { userId: "u1", category: Category.Orders, template: "shipped", data: {} },
++      [Channel.Email, Channel.Push],
++    );
++    expect(queue.jobs.map((j) => j.name)).toEqual(["deliver-push"]);
++  });
+ });
+diff --git a/test/notifications/preference-store.test.ts b/test/notifications/preference-store.test.ts
+new file mode 100644
+index 0000000..54eae31
+--- /dev/null
++++ b/test/notifications/preference-store.test.ts
+@@ -0,0 +1,11 @@
++import { describe, expect, it } from "vitest";
++
++import { MuteRule } from "../../src/notifications/preferences";
++
++describe("MuteRule", () => {
++  it("stays active until its end date", () => {
++    const rule = new MuteRule("email" as never, new Date("2027-01-01"));
++    expect(rule.activeAt(new Date("2026-12-31"))).toBe(true);
++    expect(rule.activeAt(new Date("2027-01-02"))).toBe(false);
++  });
++});

@@ -41,7 +41,7 @@ worker -> db: writes the result {class: new}
 export function skeletonInspection(pr, title = "PR title") {
   return `# PR #${pr}: ${title}
 
-> Base: main · Head: feature-branch · 2 files · round 1
+> Base: main · Head: feature-branch · commit <full sha: gh pr view ${pr} --json headRefOid> · 2 files · round 1
 > Findings by: name the reviewer skill you ran, or say that none was named.
 
 ## Views

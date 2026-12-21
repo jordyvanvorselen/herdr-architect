@@ -1,0 +1,35 @@
+{
+  "data": {
+    "t0": {
+      "thread": {
+        "id": "PRRT_new0",
+        "path": "alarm/listener/StatusListener.kt",
+        "line": 41,
+        "subjectType": "LINE",
+        "comments": {
+          "nodes": [
+            {
+              "url": "https://github.com/acme/alarms/pull/412#discussion_new0"
+            }
+          ]
+        }
+      }
+    },
+    "t1": null
+  },
+  "errors": [
+    {
+      "type": "UNPROCESSABLE",
+      "path": [
+        "t1"
+      ],
+      "locations": [
+        {
+          "line": 3,
+          "column": 3
+        }
+      ],
+      "message": "pull_request_review_thread.line must be part of the diff"
+    }
+  ]
+}

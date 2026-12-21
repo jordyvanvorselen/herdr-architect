@@ -1,0 +1,521 @@
+// The Inspection tab: a pull request as diagrams, the agent's findings to keep or dismiss, the person's own comments,
+// and one button that publishes them as a GitHub review. Built on the Plan tab: the same loading, rendering, zoom
+// and watching; what differs is the document, the session, the right column, the footer and publishing.
+import { props, theme, exec, notify, openOverlay, spaces, panes, appHome } from "herdr";
+import { PlanTab } from "./plan-tab.js";
+import { parseInspection, documentType, storedDiffPath, prFromPath, verdictTags } from "../core/inspection.js";
+import { parseDiff } from "../core/diffmap.js";
+import { lintInspection } from "../core/inspection-lint.js";
+import { diffInspections, viewBanner } from "../core/diff.js";
+import { canonicalObjectId } from "../core/hits.js";
+import { shortHash } from "../core/render.js";
+import {
+  parseInspectionSession, bumpRound, baseRound, pruneInspectionDraft, findingDecision, keepFinding, dismissFinding, editFinding,
+  upsertComment, removeComment, toggleSeen, publishState, recordPublish, defaultVerdict, setResolve, REVIEW_VERDICTS,
+} from "../core/session.js";
+import { objectBadges, findingsColumn, stepFinding, viewIndexForObject, landing } from "../core/inspection-view.js";
+import { preparePublish, startPublish } from "../core/publish.js";
+import { failure } from "../core/github.js";
+import { parsePublishingMarker, parsePublishedRecord } from "../core/published-record.js";
+import { DATA_ROOT, ensureDir, readText, writeText } from "./files.js";
+import { compileView } from "./pipeline.js";
+import { stash, post } from "./bus.js";
+import { runProgram, publishFiles, confirmWith, PublishGate } from "./publisher.js";
+import { renderInspectionTab } from "./inspection-layout.js";
+import { fakeGh } from "./fake-gh.js";
+
+const VERDICT_TONES = ["ansi2", "ansi3", "ansi1", "ansi5"]; // matches, differs, absent, outside the claim
+
+export class InspectionTab extends PlanTab {
+  init(view, cx, path = null) {
+    this.selectedFinding = null;
+    this.selectedObject = null;
+    this.showNotReal = false;
+    this.verdictMenu = false;
+    this.phase = null; // "preparing" | "confirming" | "publishing"
+    this.progress = null;
+    this.notice = null; // {kind: "error"|"success"|"warning", title, message, command?, url?}
+    this.gate = new PublishGate();
+    this.facts = null;
+    this.diffMap = null;
+    this.noViewsText = "The inspection has no views yet. Each view is a \"### Kind: claim\" heading under \"## Views\" with one d2 block.";
+    this.legendHint = "Click a box to comment  ·  n p step through findings  ·  ⌘ scroll to zoom";
+    super.init(view, cx, path);
+  }
+
+  get inspection() {
+    return this.plan;
+  }
+
+  usePlan(path) {
+    super.usePlan(path);
+    this.diffPath = storedDiffPath(path);
+    this.files = publishFiles(path);
+    // Test hook: a fake gh writes its record under the app folder, never into the worktree.
+    if (this.debug && props()?.simulate === "fake-gh") this.files = publishFiles(this.dataDir + "/fake/" + path.split("/").pop());
+    this.ghDir = this.dataDir + "/gh";
+    this.pr = prFromPath(path);
+  }
+
+  restoreUi() {
+    try {
+      const ui = JSON.parse(localStorage.getItem("ui:" + this.key) ?? "null");
+      if (ui) { this.viewIndex = ui.view ?? 0; this.selectedFinding = ui.finding ?? null; this.showNotReal = !!ui.notReal; }
+    } catch { /* first open */ }
+  }
+
+  saveUi() {
+    try { localStorage.setItem("ui:" + this.key, JSON.stringify({ view: this.viewIndex, finding: this.selectedFinding, notReal: this.showNotReal })); } catch { /* not fatal */ }
+  }
+
+  readSession(text) {
+    return parseInspectionSession(text);
+  }
+
+  // ---------- loading ----------
+
+  async load(cx, force = false) {
+    const gen = ++this.gen;
+    const [text, diffText] = await Promise.all([readText(this.planPath), readText(this.diffPath)]);
+    if (gen !== this.gen) return;
+    if (text == null) {
+      this.status = "missing";
+      this.text = null;
+      this.plan = null;
+      cx.notify();
+      return;
+    }
+    if (documentType(text) === "plan" && this.view.adopt) { this.view.adopt("plan", this.planPath, cx); return; }
+    const themeText = this.themeText();
+    if (!force && text === this.text && diffText === this.diffText && themeText === this.lastTheme) return;
+    const sameDoc = text === this.text && themeText === this.lastTheme;
+    this.text = text;
+    this.diffText = diffText;
+    this.lastTheme = themeText;
+    this.plan = parseInspection(text);
+    this.pr = this.plan.pr ?? prFromPath(this.planPath);
+    this.diffMap = diffText ? parseDiff(diffText) : null;
+    this.status = "ready";
+    this.viewIndex = Math.max(0, Math.min(this.viewIndex, this.plan.views.length - 1));
+    if (this.selectedFinding && !this.plan.findings.some((f) => f.id === this.selectedFinding)) this.selectedFinding = null;
+    const next = pruneInspectionDraft(bumpRound(this.session, shortHash(text)), this.plan);
+    if (next !== this.session) { this.session = next; await this.saveSession(); }
+    cx.notify();
+    if (!sameDoc || force) await this.compileAll(gen, themeText, cx);
+    if (gen !== this.gen) return;
+    this.lint();
+    await this.computeDiff(gen, themeText);
+    if (gen !== this.gen) return;
+    cx.notify();
+    await this.rasteriseAll(gen, cx);
+  }
+
+  lint() {
+    const facts = {};
+    for (const v of this.plan.views) {
+      const c = this.compiled[v.id];
+      if (!c || c.noD2 || c.noBlock) continue;
+      facts[v.id] = { diagnostics: c.diagnostics, ...(c.ok ? { hits: c.hits } : {}) };
+    }
+    const pr = this.pr ?? "<pr>";
+    this.issues = lintInspection(this.plan, facts, { diff: this.diffMap, diffPath: `.architect/inspect-${pr}.diff`, expectedPr: prFromPath(this.planPath) });
+  }
+
+  async computeDiff(gen, themeText) {
+    const base = baseRound(this.session);
+    this.diff = null;
+    this.baseVersion = base;
+    if (base == null) return;
+    const snap = await readText(`${this.dataDir}/snapshots/round${base}.md`);
+    if (!snap || gen !== this.gen) return;
+    const before = parseInspection(snap);
+    const beforeHits = {}, afterHits = {};
+    if (this.tools?.d2) {
+      for (const v of before.views) {
+        if (!v.d2BlockCount) continue;
+        const r = await compileView({ view: v, theme: themeText, classes: this.classes ?? "", rendersDir: this.rendersDir, d2: this.tools.d2 });
+        if (gen !== this.gen) return;
+        if (r.ok) beforeHits[v.id] = r.hits;
+      }
+    }
+    for (const v of this.plan.views) if (this.compiled[v.id]?.ok) afterHits[v.id] = this.compiled[v.id].hits;
+    this.diff = diffInspections(before, this.plan, { beforeHits, afterHits });
+  }
+
+  viewBannerText(viewDiff) {
+    return viewBanner(viewDiff, this.baseVersion, { unit: "round" });
+  }
+
+  // ---------- what the diagram draws ----------
+
+  objectsByView() {
+    const out = new Map();
+    for (const v of this.plan?.views ?? []) {
+      const c = this.compiled[v.id];
+      if (c?.ok) out.set(v.id, new Set(c.hits.regions.map((r) => canonicalObjectId(r.id))));
+    }
+    return out;
+  }
+
+  selectedFindingObject() {
+    return this.plan?.findings.find((f) => f.id === this.selectedFinding)?.object ?? null;
+  }
+
+  touchedIds() {
+    const id = this.selectedFindingObject() ?? this.selectedObject;
+    return id ? new Set([canonicalObjectId(id)]) : new Set();
+  }
+
+  objectBadgesFor() {
+    const t = theme();
+    const out = new Map();
+    for (const [id, b] of objectBadges(this.plan, this.session)) out.set(id, { count: b.count, color: b.undecided ? t.ansi3 : t.accent });
+    return out;
+  }
+
+  verdictTagsFor(view) {
+    const t = theme();
+    const out = new Map();
+    for (const [id, v] of verdictTags(view)) out.set(id, { text: v.symbol, color: t[VERDICT_TONES[v.slot]] ?? t.muted });
+    return out;
+  }
+
+  column() {
+    return findingsColumn(this.plan, this.session, { object: this.selectedObject, showNotReal: this.showNotReal });
+  }
+
+  // ---------- selecting ----------
+
+  selectFinding(id, cx, { reveal = true } = {}) {
+    const f = this.plan?.findings.find((x) => x.id === id);
+    if (!f) return;
+    this.selectedFinding = id;
+    if (f.real?.answer === "no") this.showNotReal = true;
+    if (this.selectedObject && f.object && canonicalObjectId(f.object) !== canonicalObjectId(this.selectedObject)) this.selectedObject = null;
+    const i = viewIndexForObject(this.plan.views, f.object, { objectsByView: this.objectsByView(), current: this.viewIndex });
+    if (i != null && i !== this.viewIndex) this.selectView(i, cx);
+    if (reveal) this.revealFinding();
+    this.saveUi();
+    cx.notify();
+  }
+
+  /** Scrolls the right column to the selected finding; the column records each card's child index as it draws. */
+  revealFinding() {
+    const i = this.sideRows?.get(this.selectedFinding);
+    if (i != null) this.sideScroll.scroll_to_item(i);
+  }
+
+  revealStep() {}
+
+  selectObject(id, cx) {
+    this.selectedObject = id;
+    if (id && this.selectedFinding) {
+      const f = this.plan.findings.find((x) => x.id === this.selectedFinding);
+      if (!f?.object || canonicalObjectId(f.object) !== canonicalObjectId(id)) this.selectedFinding = null;
+    }
+    cx.notify();
+  }
+
+  /** A click on a box or an arrow: it becomes the selected object (its findings show) and its comment popup opens. */
+  clickObject(view, region, cx) {
+    this.selectObject(region.id, cx);
+    this.openComment({ view: view.id, object: region.id, label: region.label ?? undefined }, cx);
+  }
+
+  clearSelection(cx) {
+    this.selectedFinding = null;
+    this.selectedObject = null;
+    this.hover = null;
+    this.verdictMenu = false;
+    this.showIssues = false;
+    this.saveUi();
+    cx.notify();
+  }
+
+  // ---------- findings ----------
+
+  decide(id, action, cx) {
+    const f = this.plan?.findings.find((x) => x.id === id);
+    if (!f || !this.session) return;
+    const state = findingDecision(this.session, f).state;
+    if (state === "published") return;
+    let next;
+    if (action === "keep") next = state === "kept" ? undecide(this.session, id) : keepFinding(this.session, id);
+    else if (action === "dismiss") next = state === "dismissed" ? undecide(this.session, id) : dismissFinding(this.session, id);
+    else return;
+    this.update(cx, next);
+  }
+
+  openFindingEditor(id, cx) {
+    const f = this.plan?.findings.find((x) => x.id === id);
+    if (!f) return;
+    const d = findingDecision(this.session, f);
+    if (d.state === "published") return;
+    const land = landing(this.plan, this.diffMap, { finding: f });
+    openOverlay({
+      mod: "architect", kind: "popup", width: 460, height: land ? 400 : 300,
+      props: { kind: "comment", mode: "finding", key: this.key, id: f.id, about: `${f.id}: ${f.title}`, text: d.text, original: f.body, editing: true, landing: land, noDiff: !this.diffMap },
+    });
+  }
+
+  // ---------- the person's comments ----------
+
+  describe(target = {}) {
+    if (target.object) return target.label && target.label !== target.object ? `${target.label.split("\n")[0]} (${target.object})` : target.object;
+    if (target.view) {
+      const i = this.plan?.views.findIndex((v) => v.id === target.view) ?? -1;
+      const v = this.plan?.views[i];
+      return v ? `View ${i + 1}: ${v.kind}` : target.view;
+    }
+    return `PR #${this.pr ?? "?"} as a whole`;
+  }
+
+  openComment(target, cx, comment = null) {
+    const id = comment?.id ?? "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+    const land = landing(this.plan, this.diffMap, { objectId: target.object ?? null, viewId: target.view ?? null, chosen: comment?.placement ?? null });
+    openOverlay({
+      mod: "architect", kind: "popup", width: 460, height: land ? 410 : 290,
+      props: {
+        kind: "comment", mode: "inspection", key: this.key, id, target, about: this.describe(target), text: comment?.text ?? "",
+        editing: !!comment, landing: land, noDiff: !this.diffMap, pr: this.pr,
+      },
+    });
+  }
+
+  toggleSeen(objectId, cx) {
+    this.update(cx, toggleSeen(this.session, objectId));
+  }
+
+  async receive(msg, cx) {
+    if (!msg || !this.session) return;
+    if (msg.type === "comment") this.update(cx, upsertComment(this.session, { id: msg.id, target: msg.target, text: msg.text, placement: msg.placement ?? null }));
+    else if (msg.type === "delete") this.update(cx, removeComment(this.session, msg.id));
+    else if (msg.type === "finding-edit") this.update(cx, editFinding(this.session, msg.id, msg.text));
+    else if (msg.type === "verdict") this.chooseVerdict(msg.verdict, cx);
+    else if (msg.type === "publish") await this.publish(msg, cx);
+    else if (msg.type === "confirm-cancel" && this.phase === "confirming") { this.phase = null; this.confirmToken = null; stash(this.key, null); }
+  }
+
+  chooseVerdict(verdict, cx) {
+    if (!REVIEW_VERDICTS.includes(verdict)) return;
+    const auto = defaultVerdict(this.plan, this.session);
+    this.update(cx, { ...this.session, verdict: verdict === auto ? null : verdict });
+  }
+
+  // ---------- publishing ----------
+
+  io() {
+    const home = appHome() + "/";
+    const sim = this.debug ? props()?.simulate : null;
+    const fake = sim === "fake-gh" ? fakeGh({ pr: this.pr, commit: this.plan?.commit, own: !!props()?.own, fail: props()?.fail ?? null }) : null;
+    const readInput = async (args) => JSON.parse((await readText(args[args.indexOf("--input") + 1])) ?? "null");
+    return {
+      exec: fake ? (cmd, args) => fake(cmd, args, { readInput }) : (cmd, args, { timeout } = {}) => exec(cmd, args, { cwd: this.cwd, timeout }),
+      writeFile: async (path, text) => {
+        if (path.startsWith(home)) return writeText(path, text);
+        // Files in the worktree (.architect/…) go through cp: the mod writes under the app folder only.
+        const tmp = this.dataDir + "/outgoing.tmp";
+        await writeText(tmp, text);
+        const r = await exec("cp", [tmp, path]);
+        if (r.code !== 0) throw new Error((r.stderr || "cp failed").trim());
+      },
+      removeFile: async (path) => { await exec("rm", ["-f", path]); },
+    };
+  }
+
+  confirmBase() {
+    const p = this.prepared ?? {};
+    return { inspection: this.plan, diff: this.diffMap, session: this.session, facts: p.facts ?? null, threads: p.threads ?? null, marker: p.marker ?? null, markerReview: p.markerReview ?? null };
+  }
+
+  fail(f, cx) {
+    this.notice = { kind: "error", title: f?.title ?? "Publishing failed", message: f?.message ?? "", command: f?.command ?? null, url: f?.url ?? null };
+    notify({ title: this.notice.title, body: this.notice.message, level: "error" });
+    cx?.notify();
+  }
+
+  /** The footer's button: reads what GitHub knows, then opens the confirm. Nothing is posted here. */
+  pressPublish(cx) {
+    if (this.phase || !this.plan || !this.session) return;
+    if (!publishState(this.plan, this.session).enabled) return;
+    this.phase = "preparing";
+    this.progress = "Reading the pull request…";
+    this.notice = null;
+    this.verdictMenu = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await ensureDir(this.ghDir);
+        if (this.debug) await ensureDir(this.dataDir + "/fake");
+        const marker = parsePublishingMarker(await readText(this.files.publishing));
+        const run = await runProgram(
+          preparePublish({ pr: this.pr, round2: this.plan.published.length > 0, marker, ghDir: this.ghDir }),
+          this.io(), { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
+        if (run.result.status !== "ready") { this.phase = null; this.fail(run.result.failure, cx); return; }
+        this.facts = run.result.facts;
+        this.prepared = { facts: run.result.facts, threads: run.result.threads, markerReview: run.result.markerReview, marker };
+        this.confirmToken = "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+        stash(this.key, { token: this.confirmToken, base: () => this.confirmBase() });
+        const model = confirmWith(this.confirmBase()).model;
+        const rows = model.comments.length + model.replies.length + model.resolves.length;
+        const height = Math.max(340, Math.min(660, 300 + rows * 62 + (model.warnings.length + model.blockers.length) * 46));
+        this.phase = "confirming";
+        openOverlay({ mod: "architect", kind: "dialog", width: 600, height, props: { kind: "confirm-publish", key: this.key, token: this.confirmToken } });
+      } catch (e) {
+        this.phase = null;
+        this.fail(failure("github", { pr: this.pr, detail: String(e?.message ?? e) }), cx);
+      } finally {
+        this.progress = null;
+        cx.notify();
+      }
+    });
+  }
+
+  async publish(msg, cx) {
+    if (msg.token !== this.confirmToken || !this.gate.begin(msg.token)) return;
+    this.confirmToken = null;
+    stash(this.key, null);
+    let session = msg.verdict ? { ...this.session, verdict: msg.verdict === defaultVerdict(this.plan, this.session) ? null : msg.verdict } : this.session;
+    for (const [id, on] of Object.entries(msg.resolves ?? {})) session = setResolve(session, id, on);
+    this.session = session;
+    await this.saveSession();
+    const text = this.text;
+    const { model } = confirmWith(this.confirmBase(), { verdict: msg.verdict ?? null, summary: msg.summary ?? "" });
+    if (!["review", "resolve-only", "recover"].includes(model.outcome) || !model.button.enabled) {
+      this.phase = null;
+      this.gate.end();
+      this.fail(model.blockers[0] ?? failure("github", { pr: this.pr, detail: "there is nothing to publish" }), cx);
+      return;
+    }
+    this.phase = "publishing";
+    this.progress = "Publishing…";
+    cx.notify();
+    try {
+      const previous = parsePublishedRecord(await readText(this.files.published));
+      const run = await runProgram(
+        startPublish({ confirm: model, facts: this.prepared.facts, inspection: this.plan, files: this.files, previous, ghDir: this.ghDir }),
+        this.io(), { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
+      const r = run.result;
+      if (r.status === "failed") { this.fail(r.failure, cx); return; }
+      const round = this.session.round;
+      this.session = recordPublish(this.session, { ...r.session, hash: shortHash(text) });
+      await this.saveSession();
+      await writeText(`${this.dataDir}/snapshots/round${round}.md`, text);
+      this.selectedFinding = null;
+      this.notice = { kind: r.toast?.kind === "warning" ? "warning" : "success", title: r.toast?.title ?? "Review published", message: r.toast?.message ?? "", url: r.url ?? null };
+      notify({ title: this.notice.title, body: this.notice.message, level: r.toast?.kind === "warning" ? "warning" : "success", timeout: 5000 });
+    } catch (e) {
+      this.fail(failure("github", { pr: this.pr, detail: String(e?.message ?? e) }), cx);
+    } finally {
+      this.phase = null;
+      this.progress = null;
+      this.gate.end();
+      cx.notify();
+    }
+  }
+
+  openUrl(url) {
+    if (url) exec("open", [url]).catch(() => {});
+  }
+
+  // ---------- discovery (opened from the palette) ----------
+
+  discover(cx) {
+    cx.spawn(async (cx) => {
+      const space = spaces().find((s) => s.active);
+      const folders = new Set();
+      for (const p of panes()) if (p.cwd && space?.tabs.some((t) => t.id === p.tab)) folders.add(p.cwd);
+      if (space?.folder) folders.add(space.folder);
+      const found = [];
+      for (const f of folders) {
+        let root = f;
+        try {
+          const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: f });
+          if (top.code === 0) root = top.stdout.trim();
+        } catch { /* not a repo */ }
+        for (const dir of new Set([f, root])) {
+          let list = "";
+          try { list = (await exec("ls", ["-1", dir + "/.architect"])).stdout ?? ""; } catch { /* no folder */ }
+          for (const name of list.split("\n").map((s) => s.trim())) {
+            if (!/^inspect-\d+\.md$/.test(name)) continue;
+            const path = dir + "/.architect/" + name;
+            if (found.some((c) => c.path === path)) continue;
+            const first = ((await readText(path)) ?? "").split("\n").find((l) => l.trim()) ?? "";
+            found.push({ path, pr: prFromPath(path), title: first.replace(/^#\s*/, "").replace(/^PR\s*#\d+\s*[:\-–—]?\s*/i, "") || null, folder: dir });
+          }
+        }
+      }
+      found.sort((a, b) => b.pr - a.pr);
+      this.candidates = found;
+      if (found.length === 1) { this.usePlan(found[0].path); this.start(cx); }
+      cx.notify();
+    });
+  }
+
+  /**
+   * Test hook, only for tabs opened with props.debug: applies data/architect/debug.json, standing in for the clicks and
+   * keys a script can't do on the person's screen.
+   */
+  async runDebug(cx) {
+    const text = await readText(DATA_ROOT() + "/debug.json");
+    if (!text) return;
+    let actions;
+    try { actions = JSON.parse(text); } catch { return; }
+    for (const a of [].concat(actions)) {
+      if (a.view != null) this.selectView(a.view, cx);
+      if (a.finding !== undefined) { if (a.finding) this.selectFinding(a.finding, cx); else this.selectedFinding = null; }
+      if (a.object !== undefined) this.selectObject(a.object, cx);
+      for (const id of a.keep ?? []) this.session = keepFinding(this.session, id);
+      for (const id of a.dismiss ?? []) this.session = dismissFinding(this.session, id);
+      if (a.edit) this.session = editFinding(this.session, a.edit.id, a.edit.text);
+      if (a.comment) this.session = upsertComment(this.session, { id: a.comment.id ?? "d" + Date.now(), target: a.comment.target, text: a.comment.text, placement: a.comment.placement ?? null });
+      if (a.seen) this.session = toggleSeen(this.session, a.seen);
+      if (a.notReal !== undefined) this.showNotReal = a.notReal;
+      if (a.verdictMenu !== undefined) this.verdictMenu = a.verdictMenu;
+      if (a.issues !== undefined) this.showIssues = a.issues;
+      if (a.notice !== undefined) this.notice = a.notice;
+      if (a.reset) this.session = parseInspectionSession(null);
+      if (a.openComment) this.openComment(a.openComment, cx);
+      if (a.openFinding) this.openFindingEditor(a.openFinding, cx);
+      if (a.publish) this.pressPublish(cx);
+      if (a.confirm) post(this.key, { type: "publish", token: this.confirmToken, verdict: a.confirm.verdict ?? null, summary: a.confirm.summary ?? "", resolves: {} });
+    }
+    await this.saveSession();
+    cx.notify();
+  }
+
+  // ---------- keys ----------
+
+  key(e, cx) {
+    const k = e.keystroke;
+    const id = this.selectedFinding;
+    const col = this.plan && this.session ? this.column() : null;
+    const advance = () => { const next = stepFinding(col.order, id, 1); if (next && next !== id) this.selectFinding(next, cx); };
+    if (col && (k === "n" || k === "p")) { const next = stepFinding(col.order, id, k === "n" ? 1 : -1); if (next) this.selectFinding(next, cx); }
+    else if (col && id && k === "y") { this.decide(id, "keep", cx); advance(); }
+    else if (col && id && k === "x") { this.decide(id, "dismiss", cx); advance(); }
+    else if (id && (k === "e" || k === "enter")) this.openFindingEditor(id, cx);
+    else if (k === "c" && this.plan?.views[this.viewIndex]) {
+      const obj = this.selectedFindingObject() ?? this.selectedObject;
+      this.openComment(obj ? { view: this.plan.views[this.viewIndex].id, object: obj } : { view: this.plan.views[this.viewIndex].id }, cx);
+    }
+    else if (k === "escape") this.clearSelection(cx);
+    else return super.key(e, cx);
+    cx.stop_propagation();
+  }
+
+  close() {
+    super.close();
+    if (this.phase === "confirming") stash(this.key, null);
+  }
+
+  draw(t, cx) {
+    return renderInspectionTab(this, t, cx);
+  }
+}
+
+/** Back to undecided: neither kept nor dismissed, whatever the agent's triage said. */
+function undecide(session, id) {
+  const own = session.findings[id] ?? {};
+  return { ...session, findings: { ...session.findings, [id]: { ...own, state: "open" } } };
+}

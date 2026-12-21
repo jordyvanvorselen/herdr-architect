@@ -40,10 +40,12 @@ function home(t, { claude = true, herdr = true } = {}) {
     data: join(dir, ".config/herdr-app/data/architect"),
     link: join(dir, ".local/bin/architect"),
     skill: join(dir, ".claude/skills/architect/SKILL.md"),
+    inspectSkill: join(dir, ".claude/skills/inspect/SKILL.md"),
   };
 }
 
 const ours = readFileSync(join(REPO, "mods/architect/skill/SKILL.md"), "utf8");
+const oursInspect = readFileSync(join(REPO, "mods/architect/skill/inspect/SKILL.md"), "utf8");
 
 describe("install.sh", () => {
   test("installs the mod, the command and the skill in one go", (t) => {
@@ -53,6 +55,7 @@ describe("install.sh", () => {
     assert.ok(existsSync(join(h.mod, "main.js")));
     assert.ok(lstatSync(h.link).isSymbolicLink());
     assert.equal(readFileSync(h.skill, "utf8"), ours);
+    assert.equal(readFileSync(h.inspectSkill, "utf8"), oursInspect, "the /inspect skill comes with it");
   });
 
   test("updates an older copy of the skill", (t) => {
@@ -71,6 +74,17 @@ describe("install.sh", () => {
     assert.equal(r.code, 0, r.out);
     assert.equal(readFileSync(h.skill, "utf8"), "my house designs");
     assert.match(r.out, /another skill/);
+  });
+
+  test("never overwrites someone's own skill called inspect, a name other tools like to use", (t) => {
+    const h = home(t);
+    mkdirSync(dirname(h.inspectSkill), { recursive: true });
+    writeFileSync(h.inspectSkill, "inspect my garden");
+    const r = h.run("install.sh");
+    assert.equal(r.code, 0, r.out);
+    assert.equal(readFileSync(h.inspectSkill, "utf8"), "inspect my garden");
+    assert.equal(readFileSync(h.skill, "utf8"), ours, "the /architect skill is still installed next to it");
+    assert.match(r.out, /skills\/inspect is another skill/);
   });
 
   test("works without Claude Code, because any agent can follow the guide", (t) => {
@@ -96,6 +110,7 @@ describe("architect setup", () => {
     const r = spawnSync(process.execPath, [join(h.mod, "bin/architect.mjs"), "setup"], { encoding: "utf8", env: { HOME: h.dir, PATH: "/usr/bin:/bin" } });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(readFileSync(h.skill, "utf8"), ours);
+    assert.equal(readFileSync(h.inspectSkill, "utf8"), oursInspect, "the gallery install gets /inspect too");
     const guide = spawnSync(process.execPath, [h.link, "guide"], { encoding: "utf8" });
     assert.equal(guide.stdout.trim(), join(h.mod, "AGENTS.md"), "the linked command finds its own guide");
   });
@@ -177,7 +192,7 @@ describe("uninstall.sh", () => {
     writeFileSync(join(h.data, "AGENTS.local.md"), "three views at most");
     const r = h.run("uninstall.sh");
     assert.equal(r.code, 0, r.out);
-    for (const p of [h.mod, h.link, dirname(h.skill)]) assert.ok(!existsSync(p), p);
+    for (const p of [h.mod, h.link, dirname(h.skill), dirname(h.inspectSkill)]) assert.ok(!existsSync(p), p);
     assert.ok(existsSync(join(h.data, "AGENTS.local.md")));
   });
 
@@ -202,8 +217,11 @@ describe("uninstall.sh", () => {
     writeFileSync(h.link, "someone else's tool");
     mkdirSync(dirname(h.skill), { recursive: true });
     writeFileSync(h.skill, "my house designs");
+    mkdirSync(dirname(h.inspectSkill), { recursive: true });
+    writeFileSync(h.inspectSkill, "inspect my garden");
     assert.equal(h.run("uninstall.sh").code, 0);
     assert.ok(existsSync(h.link));
     assert.ok(existsSync(h.skill));
+    assert.ok(existsSync(h.inspectSkill));
   });
 });

@@ -29,7 +29,7 @@ Commands:
   init [file]               write a skeleton plan [--force]
   init --inspect <pr>       write a skeleton inspection of a pull request [--force]
   guide                     print the path of the authoring guide (AGENTS.md)
-  setup                     link ~/.local/bin/architect and install the skill for your agents
+  setup                     link ~/.local/bin/architect and install the /architect and /inspect skills for your agents
 
 The file defaults to ./${DEFAULT_PLAN}; --inspect <pr> means ./.architect/inspect-<pr>.md.
 An inspection is checked against the PR's diff stored next to it (inspect-<pr>.diff, from "gh pr diff <pr>").`;
@@ -209,6 +209,9 @@ function guide(_planPath, _opts, out) {
   return 0;
 }
 
+/** The skills the mod ships, by the name they are installed under. */
+const SKILLS = { architect: "skill/SKILL.md", inspect: "skill/inspect/SKILL.md" };
+
 function statOrNull(path) {
   try { return lstatSync(path); } catch { return null; }
 }
@@ -216,23 +219,23 @@ function statOrNull(path) {
 /** The agents that load skills, each with its own config folder. scripts/uninstall.sh has the same list. */
 export function harnesses(env, home) {
   return [
-    { name: "Claude Code", dir: env.CLAUDE_CONFIG_DIR || join(home, ".claude"), use: "/architect" },
-    { name: "OpenCode", dir: env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode"), use: "@architect" },
-    { name: "Pi", dir: env.PI_CODING_AGENT_DIR || join(home, ".pi/agent"), use: "/skill:architect" },
-    { name: "Hermes", dir: env.HERMES_HOME || join(home, ".hermes"), use: "/architect" },
+    { name: "Claude Code", dir: env.CLAUDE_CONFIG_DIR || join(home, ".claude"), prefix: "/" },
+    { name: "OpenCode", dir: env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode"), prefix: "@" },
+    { name: "Pi", dir: env.PI_CODING_AGENT_DIR || join(home, ".pi/agent"), prefix: "/skill:" },
+    { name: "Hermes", dir: env.HERMES_HOME || join(home, ".hermes"), prefix: "/" },
   ];
 }
 
-/** Copies the skill to one agent's folder, unless what is there is not ours. */
-function installSkill({ name, dir, use }, out) {
-  const skillDir = join(dir, "skills/architect"), skill = join(skillDir, "SKILL.md");
+/** Copies one skill to one agent's folder, unless what is there is not ours. */
+function installSkill({ name, dir, prefix }, skillName, source, out) {
+  const skillDir = join(dir, "skills", skillName), skill = join(skillDir, "SKILL.md");
   const there = statOrNull(skillDir);
   if (there?.isSymbolicLink()) out.log(`note: ${skillDir} is a link, left as it is`);
   else if (there && !(existsSync(skill) && readFileSync(skill, "utf8").includes("architect guide"))) out.log(`note: ${skillDir} is another skill, left as it is`);
   else {
     mkdirSync(skillDir, { recursive: true });
-    copyFileSync(join(MOD_DIR, "skill/SKILL.md"), skill);
-    out.log(`installed the skill for ${name} in ${skillDir} (${use} in a new session)`);
+    copyFileSync(source, skill);
+    out.log(`installed the /${skillName} skill for ${name} in ${skillDir} (${prefix}${skillName} in a new session)`);
   }
 }
 
@@ -256,7 +259,7 @@ function setup(_planPath, _opts, out) {
   const present = harnesses(process.env, home).filter(({ dir }) => existsSync(dir));
   for (const harness of present) {
     // One agent's read-only folder must not keep the others from getting the skill.
-    try { installSkill(harness, out); } catch (e) { out.log(`note: the skill for ${harness.name} was not installed: ${e.message}`); }
+    try { for (const [skill, source] of Object.entries(SKILLS)) installSkill(harness, skill, join(MOD_DIR, source), out); } catch (e) { out.log(`note: the skill for ${harness.name} was not installed: ${e.message}`); }
   }
   if (!present.length) out.log("note: no Claude Code, OpenCode, Pi or Hermes folder found, so no skill was installed. Any agent can follow: architect guide");
 

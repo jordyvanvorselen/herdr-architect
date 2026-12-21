@@ -20,6 +20,20 @@ export function subscribe(key) {
   };
 }
 
+/**
+ * Shared data a dialog reads while it is open (the publish confirm reads what the tab fetched from GitHub), by key.
+ * Held in module scope like the subscribers; the tab replaces or drops it.
+ */
+const shelf = new Map();
+
+export function stash(key, value) {
+  if (value == null) shelf.delete(key); else shelf.set(key, value);
+}
+
+export function unstash(key) {
+  return shelf.get(key) ?? null;
+}
+
 export function post(key, message) {
   for (const sub of subscribers.get(key) ?? []) {
     if (sub.wake) { const wake = sub.wake; sub.wake = null; wake(message); } else sub.queue.push(message);

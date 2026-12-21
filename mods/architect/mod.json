@@ -11,6 +11,18 @@
         "props": {}
       },
       "words": "plan review architecture d2"
+    },
+    {
+      "title": "Architect: open inspection",
+      "command": "tab.new",
+      "args": {
+        "name": "Inspection",
+        "mod": "architect",
+        "props": {
+          "open": "inspection"
+        }
+      },
+      "words": "inspect pull request pr review github findings"
     }
   ]
 }

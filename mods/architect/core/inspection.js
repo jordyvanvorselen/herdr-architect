@@ -31,6 +31,7 @@ export const VERDICTS = Object.freeze({
 const VIEW_KINDS_WITH_VERDICTS = Object.freeze({ "plan vs actual": "plan", "review vs actual": "review" });
 const FINDING_FIELDS = Object.freeze(["anchor", "object", "real", "unfixed", "fix", "verdict"]);
 const PUBLISHED_FIELDS = Object.freeze(["thread", "verdict", "reply", "actual", "anchor", "object"]);
+const RECORD_FIELDS = Object.freeze(["round", "author", "placement", "source", "url", "reply-to", "resolved"]);
 const VIEW_LIST_LINE = /^\s*[-*+]\s+(anchor|verdict|files|aside)\s+(.+?)\s*:\s*(.*)$/i;
 
 function canonicalSection(name) {
@@ -84,7 +85,7 @@ function splitPatterns(value) {
 
 function parseHeader(title, preamble) {
   const head = /^PR\s*#(\d+)\s*(?:[:\-–—]\s*)?(.*)$/i.exec(title ?? "");
-  const meta = { pr: head ? +head[1] : null, prTitle: head ? head[2].trim() : (title ?? "").trim(), base: null, head: null, fileCount: null, round: null, metaLine: null };
+  const meta = { pr: head ? +head[1] : null, prTitle: head ? head[2].trim() : (title ?? "").trim(), base: null, head: null, commit: null, fileCount: null, round: null, metaLine: null };
   const summary = [];
   for (const q of quoteLines(preamble)) {
     const parts = q.text.split(/\s+[·|]\s+/).map((p) => p.trim());
@@ -94,6 +95,7 @@ function parseHeader(title, preamble) {
       if ((m = /^head\s*:\s*(.+)$/i.exec(p))) { meta.head = m[1].trim(); return true; }
       if ((m = /^(\d+)\s+files?\b/i.exec(p))) { meta.fileCount = +m[1]; return true; }
       if ((m = /^round\s+(\d+)$/i.exec(p))) { meta.round = +m[1]; return true; }
+      if ((m = /^(?:commit|sha)\s*:?\s*([0-9a-f]{7,40})$/i.exec(p))) { meta.commit = m[1].toLowerCase(); return true; }
       return false;
     });
     if (known.some(Boolean) && meta.metaLine === null) meta.metaLine = q.line;
@@ -132,7 +134,7 @@ function fieldsAndBody(lines, known) {
   let inFields = true;
   for (const l of lines) {
     const code = l.inFence || l.fenceOpen || l.fenceClose;
-    const m = inFields && !code && /^\s*[-*+]\s+([A-Za-z]+)\s*:\s*(.*)$/.exec(l.raw);
+    const m = inFields && !code && /^\s*[-*+]\s+([A-Za-z][A-Za-z-]*)\s*:\s*(.*)$/.exec(l.raw);
     if (m && known.includes(m[1].toLowerCase())) {
       const key = m[1].toLowerCase();
       if (fields[key]) fields[key].value += "\n" + m[2].trim();
@@ -175,8 +177,9 @@ function parseFinding(block, index) {
 
 function parsePublished(block, index) {
   const { id, title, idWritten } = idAndTitle(block.heading, "C", index);
-  const { fields, body } = fieldsAndBody(block.body, PUBLISHED_FIELDS);
+  const { fields, body } = fieldsAndBody(block.body, [...PUBLISHED_FIELDS, ...RECORD_FIELDS]);
   const value = (k) => fields[k]?.value ?? null;
+  const record = Object.fromEntries(RECORD_FIELDS.filter((k) => fields[k]).map((k) => [k, fields[k].value]));
   const quote = [], note = [];
   for (const l of body) {
     if (!(l.inFence || l.fenceOpen || l.fenceClose) && /^>\s?/.test(l.raw)) quote.push(l.raw.replace(/^>\s?/, ""));
@@ -190,6 +193,7 @@ function parsePublished(block, index) {
     actual: value("actual"),
     anchor: fields.anchor ? parseAnchor(fields.anchor.value) : null,
     object: value("object") ? value("object").replace(/^`|`$/g, "") : null,
+    record,
     fields,
     quote: quote.join("\n").trim(),
     note: proseOf(note),
@@ -198,7 +202,7 @@ function parsePublished(block, index) {
 
 /**
  * Parses an inspection. Never throws: anything malformed is left for lintInspection to report.
- * Returns {type: "inspection", title, titleLine, pr, prTitle, base, head, fileCount, round, metaLine, summary,
+ * Returns {type: "inspection", title, titleLine, pr, prTitle, base, head, commit, fileCount, round, metaLine, summary,
  * sections, views, findings, published}. Views carry the plan view fields plus anchors, verdicts, files and aside.
  */
 export function parseInspection(text) {

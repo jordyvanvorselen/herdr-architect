@@ -27,3 +27,27 @@ Start a throwaway receiver in a terminal tab: `cat -v`. In that tab run `echo $H
 | 16 | Break a d2 block (delete a closing brace) and save | That view shows "This view does not compile" with d2's message and plan.md line; other views still render; footer shows 1 error, clicking it opens the checks panel |
 | 17 | Quit and reopen Herdr (or edit any mod file) | The tab reopens on the same view with the same version, draft comments and chosen options |
 | 18 | From another computer, open this machine's space and its Plan tab | The plan shows, the rail says "on <machine>", and the footer names the agent. An edit on the machine shows within about 3 s. Send review: the agent gets it and `.architect/review.md` appears on the machine. Cut the connection: the plan stays, and the rail says it can't be read |
+
+# Manual test: the Inspection tab (5 minutes)
+
+Setup: copy `mods/architect/examples/inspect-rate-limiter/*` into `<scratch>/.architect/`, then from `<scratch>` run
+`herdr-app do tab.new --name "PR #214" --mod architect --props '{"plan":"<scratch>/.architect/inspect-214.md","cwd":"<scratch>","debug":true,"simulate":"fake-gh"}'`.
+The fake gh posts nothing. Never press Publish on a real PR as part of this test.
+
+| # | Do | Expect |
+|---|---|---|
+| I1 | Click "RateLimiter" in the diagram | The column shows "Showing gateway.limiter" with its findings only; the popup reads "Comment on RateLimiter", lands on gateway/limiter/limiter.go with a few code lines |
+| I2 | Type a comment, ⌘↵ | Popup closes; "Mine" gets card #1 with "Lands on …"; a pin on the box; footer "1 mine · …" and "Publish review · 1 comment" |
+| I3 | Click the "Lands on" row of a module with several files, pick another file, save | The card's "Lands on" names the picked file; reopening shows it chosen |
+| I4 | Focus the tab, press n, n, p | The selection moves through findings, the view switches to the one with the object, the object is outlined, the column scrolls to the card |
+| I5 | Press y, then x on the next | First is "Kept", the next "Dismissed", selection moves on; badges and footer counts change at once; nothing shifts in the card |
+| I6 | Click Kept again | Back to undecided ("Keep"), "to decide" goes up by one |
+| I7 | Press e on a finding, change the text, "Save and keep" | Card shows "edited" and "Kept"; reopen, "Use the agent's text" restores it |
+| I8 | Open "Not real (1)", then close it | The not-real card shows dimmed as Dismissed; the group collapses again |
+| I9 | Click the ▾ beside Publish, choose Request changes, then click outside the menu | Menu closes on choice; clicking elsewhere also closes it |
+| I10 | Press Publish | Button shows progress, then the confirm lists every comment with AI/yours, path, where and text. Esc closes it and nothing happens; Publish again, then Publish in the dialog |
+| I11 | Double-click Publish in the dialog | One review only (one success strip, one toast) |
+| I12 | Reopen the tab with `"fail":"signed-out"` in the props and press Publish | Red strip "Sign in to GitHub" with `gh auth login` and Try again |
+| I13 | Delete `.architect/inspect-214.diff` | Within a second the column shows "The stored diff is missing" with the gh command; popups say where they land once the diff is stored |
+| I14 | Quit and reopen Herdr | Same view, kept/dismissed findings, comments, seen marks and verdict |
+| I15 | Command palette: "Architect: open inspection" in a space with two inspections | A list with PR number and title; clicking one opens it |

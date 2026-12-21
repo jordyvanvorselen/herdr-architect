@@ -1,0 +1,407 @@
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import {
+  confirmModel, plannedComments, postedBody, preparePublish, startPublish, nextStep, advance, reviewCommit, matchPostedThreads,
+} from "../mods/architect/core/publish.js";
+import { emptyInspectionSession, keepFinding, editFinding, upsertComment, followUp, setResolve, chooseVerdict, letGo } from "../mods/architect/core/session.js";
+import { parseInspection } from "../mods/architect/core/inspection.js";
+import { parseDiff } from "../mods/architect/core/diffmap.js";
+import { resolvePlacement, parseAnchor } from "../mods/architect/core/placement.js";
+import { parsePublishedRecord } from "../mods/architect/core/published-record.js";
+import { fixture } from "./helpers.mjs";
+
+const HEAD = "a3f9c1d2e4b5a6978877665544332211aabbccdd";
+const json = (name) => JSON.parse(fixture(`publish/${name}`));
+const ok = (data) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+const done = { ok: true };
+const REPO = { nameWithOwner: "acme/alarms", url: "https://github.com/acme/alarms" };
+
+const round1 = parseInspection(fixture("inspect-small/inspect-412.md").replace("· 5 files", `· commit ${HEAD.slice(0, 7)} · 5 files`));
+const diff1 = parseDiff(fixture("inspect-small/inspect-412.diff"));
+const round2 = parseInspection(fixture("inspect-round2/inspect-412.md"));
+const diff2 = parseDiff(fixture("inspect-round2/inspect-412.diff"));
+const files = { publishing: ".architect/inspect-412.publishing", published: ".architect/inspect-412.published.md" };
+
+function drive(run, respond) {
+  const steps = [];
+  let step;
+  while ((step = nextStep(run))) {
+    steps.push(step);
+    run = advance(run, respond(step, steps));
+    if (steps.length > 100) throw new Error("the run does not end");
+  }
+  return { run, steps, names: steps.map((s) => s.name), result: run.result };
+}
+
+function contextWith(patch = {}) {
+  const ctx = json("context.json");
+  Object.assign(ctx.data.repository.pullRequest, patch);
+  return ctx;
+}
+
+function prepare({ round2: r2 = false, marker = null, context = contextWith(), markerReview = null } = {}) {
+  return drive(preparePublish({ pr: 412, round2: r2, marker, ghDir: "/gh" }), (step) => {
+    if (step.name === "repo") return ok(REPO);
+    if (step.name === "context") return ok(context);
+    if (step.name === "marker-review") return ok({ data: { node: markerReview } });
+    return ok(json(step.input.variables.endCursor ? "threads-page-2.json" : "threads-page-1.json"));
+  });
+}
+
+const facts1 = prepare().result.facts;
+const prepared2 = prepare({ round2: true }).result;
+
+/** Answers like GitHub would when everything goes well; `over` replaces the answer for a step name. */
+function github(over = {}) {
+  const posted = [];
+  return (step) => {
+    if (over[step.name]) return over[step.name](step, posted);
+    if (step.kind !== "gh") return done;
+    if (step.name === "cleanup" || step.name === "rollback") return ok({ data: { deletePullRequestReview: { pullRequestReview: { id: "x", state: "PENDING" } } } });
+    if (step.name === "start") return ok({ data: { addPullRequestReview: { pullRequestReview: { id: "PRR_new", state: "PENDING" } } } });
+    if (step.name.startsWith("threads-") || step.name.startsWith("replies-") || step.name.startsWith("resolve-")) {
+      const data = {};
+      for (const [alias, input] of Object.entries(step.input.variables)) {
+        if (alias.startsWith("t")) { posted.push({ alias, ...input }); data[alias] = { thread: { id: `PRRT_add_${alias}`, comments: { nodes: [{ url: `u/${alias}` }] } } }; }
+        if (alias.startsWith("r")) data[alias] = { comment: { id: `PRRC_${alias}`, url: `u/${alias}` } };
+        if (alias.startsWith("a")) data[alias] = { thread: { id: input.threadId, isResolved: true } };
+      }
+      return ok({ data });
+    }
+    if (step.name === "submit") return ok({ data: { submitPullRequestReview: { pullRequestReview: { id: "PRR_new", state: "COMMENTED", url: "https://github.com/acme/alarms/pull/412#pullrequestreview-9", submittedAt: "now" } } } });
+    if (step.name.startsWith("read-back")) {
+      const nodes = posted.map((p) => ({
+        id: `PRRT_read_${p.alias}`, subjectType: p.subjectType, path: p.path, line: p.line ?? null, viewerCanResolve: true, viewerCanReply: true,
+        comments: { totalCount: 1, nodes: [{ id: "c", url: `https://github.com/acme/alarms/pull/412#discussion_${p.alias}`, body: p.body, viewerDidAuthor: true, author: { login: "reviewer" }, pullRequestReview: { id: "PRR_new", state: "COMMENTED" } }] },
+      }));
+      return ok({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes } } } } });
+    }
+    if (step.name === "check-submit") return ok({ data: { node: { id: "PRR_new", state: "COMMENTED", url: "https://github.com/acme/alarms/pull/412#pullrequestreview-9" } } });
+    throw new Error("unexpected step " + step.name);
+  };
+}
+
+const kept = upsertComment(keepFinding(keepFinding(emptyInspectionSession(), "F1"), "F3"), { id: "c1", target: { view: "V1", object: "alarm" }, text: "Belongs in element, not alarm." });
+
+describe("the confirm, round 1", () => {
+  test("nothing kept and nothing written: nothing to publish, and the button says so by being off", () => {
+    const c = confirmModel({ inspection: round1, diff: diff1, session: emptyInspectionSession(), facts: facts1 });
+    assert.equal(c.outcome, "nothing");
+    assert.equal(c.button.enabled, false);
+    assert.match(c.note, /Nothing to publish yet/);
+  });
+
+  test("every comment shows who wrote it, where it lands and its text; AI findings come first", () => {
+    const c = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    assert.equal(c.outcome, "review");
+    assert.deepEqual(c.comments.map((x) => [x.author, x.placement.path, x.where]), [
+      ["AI", "alarm/listener/StatusListener.kt", "line 41"],
+      ["AI", "notify/MomentHandler.kt", c.comments[1].where],
+      ["yours", "alarm/moment/StatusMoment.kt", "file"],
+    ]);
+    assert.equal(c.comments[2].text, "Belongs in element, not alarm.", "the person's comment is published exactly as written");
+    assert.equal(c.heading, "3 comments");
+    assert.equal(c.commit, HEAD, "an abbreviated inspected sha that matches the head posts on the full head sha");
+    assert.equal(c.button.label, "Publish");
+    assert.match(c.note, /right away/);
+  });
+
+  test("an edited finding is still the AI's, marked edited, with the person's text", () => {
+    const c = confirmModel({ inspection: round1, diff: diff1, session: editFinding(emptyInspectionSession(), "F1", "Keep lost changes."), facts: facts1 });
+    assert.deepEqual([c.comments[0].author, c.comments[0].edited, c.comments[0].body], ["AI", true, "Keep lost changes."]);
+  });
+
+  test("a symbol whose declaration isn't in the diff goes on its file, says why, and the posted text names the symbol", () => {
+    const placement = resolvePlacement(parseAnchor("symbol alarm/moment/StatusMoment.kt#nowhereToBeFound"), diff1);
+    const session = upsertComment(emptyInspectionSession(), { id: "c1", target: { view: "V1", object: "alarm.moment" }, text: "Rename this.", placement });
+    const c = confirmModel({ inspection: round1, diff: diff1, session, facts: facts1 });
+    assert.equal(c.comments[0].placement.kind, "file");
+    assert.equal(c.comments[0].body, "About `nowhereToBeFound`:\n\nRename this.");
+    assert.ok(c.warnings.some((w) => w.kind === "downgraded" && /nowhereToBeFound/.test(w.message)));
+    assert.equal(postedBody("Rename nowhereToBeFound.", c.comments[0].placement), "Rename nowhereToBeFound.", "text that names the symbol already is left alone");
+  });
+
+  test("a line range is posted on its last line only, and the confirm says so", () => {
+    const placement = resolvePlacement(parseAnchor("line alarm/listener/StatusListener.kt:40-41"), diff1);
+    assert.equal(placement.startLine, 40, "the fixture range must be commentable for this test to mean anything");
+    const session = upsertComment(emptyInspectionSession(), { id: "c1", target: {}, text: "Both lines.", placement });
+    const [comment] = plannedComments(round1, diff1, session);
+    assert.deepEqual([comment.placement.line, comment.placement.startLine, comment.where], [41, null, "line 41 (of lines 40-41)"]);
+  });
+
+  test("on their own PR the author gets Comment only, with the reason; a chosen Approve falls back to Comment", () => {
+    const own = prepare({ context: contextWith({ viewerDidAuthor: true }) }).result.facts;
+    const c = confirmModel({ inspection: round1, diff: diff1, session: chooseVerdict(kept, "approve"), facts: own });
+    assert.deepEqual(c.verdicts.map((v) => [v.value, v.enabled]), [["approve", false], ["comment", true], ["request-changes", false]]);
+    assert.match(c.verdicts[0].reason, /own/);
+    assert.equal(c.verdict, "comment");
+  });
+
+  test("a closed or merged PR blocks publishing with a message that says what to do", () => {
+    for (const [state, kind] of [["CLOSED", "pr-closed"], ["MERGED", "pr-merged"]]) {
+      const facts = prepare({ context: contextWith({ state }) }).result.facts;
+      const c = confirmModel({ inspection: round1, diff: diff1, session: kept, facts });
+      assert.equal(c.outcome, "blocked");
+      assert.equal(c.blockers[0].kind, kind);
+      assert.equal(c.button.enabled, false);
+    }
+  });
+
+  test("a pending review the person made on github.com blocks, and is never cleaned up by architect", () => {
+    const facts = prepare({ context: contextWith({ reviews: { nodes: [{ id: "PRR_theirs", createdAt: "x" }] } }) }).result.facts;
+    const c = confirmModel({ inspection: round1, diff: diff1, session: kept, facts, marker: { reviewId: "PRR_ours" } });
+    assert.equal(c.outcome, "blocked");
+    assert.equal(c.blockers[0].kind, "pending-review");
+    assert.equal(c.cleanup, null);
+    const run = startPublish({ confirm: c, facts, inspection: round1, files });
+    assert.equal(nextStep(run), null, "a blocked confirm starts no call at all");
+  });
+
+  test("a pending review architect left behind (named in .publishing) is removed first, then the review goes out", () => {
+    const facts = prepare({ marker: { reviewId: "PRR_ours" }, context: contextWith({ reviews: { nodes: [{ id: "PRR_ours", createdAt: "x" }] } }) }).result.facts;
+    const c = confirmModel({ inspection: round1, diff: diff1, session: kept, facts, marker: { reviewId: "PRR_ours" } });
+    assert.equal(c.cleanup, "PRR_ours");
+    const { names, steps, result } = drive(startPublish({ confirm: c, facts, inspection: round1, files }), github());
+    assert.equal(names[0], "cleanup");
+    assert.deepEqual(steps[0].input.variables, { input: { pullRequestReviewId: "PRR_ours" } });
+    assert.equal(result.status, "published");
+  });
+
+  test("a marker whose review was submitted means the last publish went out unrecorded: record it instead of posting twice", () => {
+    const marker = { reviewId: "PRR_lost", round: 1, verdict: "comment", comments: [] };
+    const p = prepare({ marker, markerReview: { id: "PRR_lost", state: "COMMENTED", url: "https://github.com/acme/alarms/pull/412#pullrequestreview-1" } });
+    assert.ok(p.names.includes("marker-review"));
+    const c = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: p.result.facts, marker, markerReview: p.result.markerReview });
+    assert.equal(c.outcome, "recover");
+    assert.equal(c.blockers[0].kind, "already-published");
+    assert.deepEqual(c.button, { label: "Record it", enabled: true });
+  });
+
+  test("the head moved: a full inspected sha keeps the comments on it with a warning; an abbreviated one blocks", () => {
+    const old = "1111111111111111111111111111111111111111";
+    const full = reviewCommit({ commit: old }, facts1, { pr: 412 });
+    assert.equal(full.commit, old);
+    assert.equal(full.warning.kind, "head-moved");
+    const abbreviated = reviewCommit({ commit: "1111111" }, facts1, { pr: 412 });
+    assert.equal(abbreviated.blocker.kind, "head-moved");
+    assert.match(abbreviated.blocker.message, /\/inspect 412/);
+    const unknown = reviewCommit({ commit: null }, facts1);
+    assert.deepEqual([unknown.commit, unknown.warning.kind], [HEAD, "no-commit"]);
+  });
+
+  test("without the stored diff comments can't be placed: it blocks and names the command that stores it", () => {
+    const c = confirmModel({ inspection: round1, diff: null, session: kept, facts: facts1 });
+    assert.equal(c.blockers[0].kind, "no-diff");
+    assert.match(c.blockers[0].message, /gh pr diff 412/);
+  });
+
+  test("Request changes with nothing to say asks for a summary line before it can be published", () => {
+    const c = confirmModel({ inspection: round1, diff: diff1, session: chooseVerdict(emptyInspectionSession(), "request-changes"), facts: facts1 });
+    assert.equal(c.summary.needed, true);
+    assert.equal(c.button.enabled, false);
+    const withSummary = confirmModel({ inspection: round1, diff: diff1, session: chooseVerdict(emptyInspectionSession(), "request-changes"), facts: facts1, summary: "Please add retries." });
+    assert.equal(withSummary.button.enabled, true);
+  });
+});
+
+describe("the confirm, round 2", () => {
+  const base = { inspection: round2, diff: diff2, facts: prepared2.facts, threads: prepared2.threads };
+
+  test("threads come from every page, so the ones on page two are known too", () => {
+    assert.deepEqual(prepared2.threads.map((t) => t.id.slice(-2)), ["aA", "aB", "aC", "aD", "aE"]);
+  });
+
+  test("a comment fixed as stated is pre-ticked to resolve where GitHub allows it; where it doesn't, the row is off with GitHub's reason", () => {
+    const session = letGo(emptyInspectionSession(), "C4");
+    const c = confirmModel({ ...base, session });
+    const row = (id) => c.resolves.find((r) => r.publishedId === id);
+    assert.deepEqual([row("C2").ticked, row("C2").disabled], [true, false]);
+    assert.deepEqual([row("C4").ticked, row("C4").disabled], [false, true]);
+    assert.match(row("C4").reason, /PR author or people with write access/);
+    assert.equal(row("C1"), undefined, "a comment that is not fixed and not settled is not offered for resolving");
+  });
+
+  test("the person can untick a pre-ticked thread", () => {
+    const c = confirmModel({ ...base, session: setResolve(emptyInspectionSession(), "C2", false) });
+    assert.equal(c.resolves.find((r) => r.publishedId === "C2").ticked, false);
+  });
+
+  test("a thread someone else started is never resolved by the tab", () => {
+    const threads = base.threads.map((t) => (t.id.endsWith("aB") ? { ...t, startedByViewer: false, startedBy: "colleague" } : t));
+    const c = confirmModel({ ...base, threads, session: emptyInspectionSession() });
+    const row = c.resolves.find((r) => r.publishedId === "C2");
+    assert.deepEqual([row.ticked, row.disabled], [false, true]);
+    assert.match(row.reason, /colleague/);
+  });
+
+  test("with only resolves to do, no review is posted: an empty Comment review would be noise", () => {
+    const c = confirmModel({ ...base, session: emptyInspectionSession() });
+    assert.equal(c.outcome, "resolve-only");
+    assert.equal(c.button.label, "Resolve 1 thread");
+    assert.match(c.note, /No review is posted/);
+  });
+
+  test("a follow-up is a reply in its thread; when GitHub won't take a reply there, publishing is blocked with what to do", () => {
+    const session = followUp(emptyInspectionSession(), "C1", "Still in alarm/: only the class was renamed.");
+    const c = confirmModel({ ...base, session });
+    assert.equal(c.outcome, "review");
+    assert.deepEqual(c.replies.map((r) => [r.publishedId, r.thread]), [["C1", "PRRT_kwDOK8n1Ac5mQ1aA"]]);
+    assert.equal(c.heading, "1 reply · 1 thread to resolve");
+    const locked = base.threads.map((t) => (t.id.endsWith("aA") ? { ...t, viewerCanReply: false } : t));
+    assert.equal(confirmModel({ ...base, threads: locked, session }).blockers[0].kind, "reply-refused");
+  });
+});
+
+describe("publishing, step by step", () => {
+  test("round 1: start a pending review, note it, add every comment in one call, submit, read back, record", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const { names, steps, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files, ghDir: "/gh", now: () => "2026-12-21T15:00:00Z" }), github());
+    assert.deepEqual(names, ["start", "write-marker", "threads-1", "submit", "read-back", "write-record", "remove-marker"]);
+    assert.deepEqual(steps[0].input.variables.input, { pullRequestId: "PR_kwDOK8n1Ac5x", commitOID: HEAD });
+    assert.equal(steps[1].path, files.publishing);
+    assert.equal(JSON.parse(steps[1].text).reviewId, "PRR_new", "the marker is written before any comment is added, so a crash can be cleaned up");
+    const inputs = Object.values(steps[2].input.variables);
+    assert.deepEqual(inputs.map((i) => [i.subjectType, i.path, i.line ?? null]), [
+      ["LINE", "alarm/listener/StatusListener.kt", 41], [inputs[1].subjectType, "notify/MomentHandler.kt", inputs[1].line ?? null], ["FILE", "alarm/moment/StatusMoment.kt", null],
+    ]);
+    assert.deepEqual(steps[3].input.variables.input, { pullRequestReviewId: "PRR_new", event: "COMMENT" });
+    assert.equal(result.status, "published");
+    assert.deepEqual(result.session, { verdict: "comment", findings: ["F1", "F3"], comments: 3, replies: 0, resolved: 0, url: "https://github.com/acme/alarms/pull/412#pullrequestreview-9" });
+    assert.equal(result.toast.kind, "success");
+    const record = parsePublishedRecord(result.record.text);
+    assert.deepEqual(record.entries.map((e) => [e.id, e.thread, e.author]), [["C1", "PRRT_read_t0", "AI"], ["C2", "PRRT_read_t1", "AI"], ["C3", "PRRT_read_t2", "yours"]]);
+  });
+
+  test("a comment GitHub refuses takes the whole review back, and the toast names that comment", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const refuse = { "threads-1": () => ({ code: 1, stdout: fixture("publish/threads-partial-failure.json"), stderr: "gh: pull_request_review_thread.line must be part of the diff" }) };
+    const { names, steps, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(refuse));
+    assert.deepEqual(names, ["start", "write-marker", "threads-1", "rollback", "remove-marker-failed"]);
+    assert.deepEqual(steps[3].input.variables, { input: { pullRequestReviewId: "PRR_new" } });
+    assert.equal(result.status, "failed");
+    assert.equal(result.failure.kind, "line-not-in-diff");
+    assert.match(result.toast.message, /notify\/MomentHandler\.kt/);
+    assert.match(result.toast.message, /Nothing was posted/);
+  });
+
+  test("a submit that times out is checked before anything is deleted: still pending means roll back", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const answers = { submit: () => ({ timedOut: true }), "check-submit": () => ok({ data: { node: { id: "PRR_new", state: "PENDING" } } }) };
+    const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(answers));
+    assert.deepEqual(names.slice(-3), ["check-submit", "rollback", "remove-marker-failed"]);
+    assert.equal(result.failure.kind, "timeout");
+  });
+
+  test("a submit that times out but did go through is treated as published", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github({ submit: () => ({ timedOut: true }) }));
+    assert.ok(!names.includes("rollback"));
+    assert.equal(result.status, "published");
+  });
+
+  test("when GitHub can't even say whether the review went out, the marker stays so the next publish can clean up", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const answers = { submit: () => ({ timedOut: true }), "check-submit": () => ({ code: 1, stdout: "", stderr: "error connecting to api.github.com" }) };
+    const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(answers));
+    assert.ok(!names.some((n) => n.startsWith("remove")));
+    assert.equal(result.failure.kind, "submit-unknown");
+  });
+
+  test("a failed rollback says an unsubmitted review is left that only the person can see", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const answers = { "threads-1": () => ({ code: 1, stdout: "", stderr: "error connecting to api.github.com" }), rollback: () => ({ code: 1, stdout: "", stderr: "error connecting to api.github.com" }) };
+    const { result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(answers));
+    assert.equal(result.failure.kind, "rollback-failed");
+    assert.match(result.toast.message, /only you can see it/);
+  });
+
+  test("a start that times out adopts the pending review it finds, since none existed when the confirm opened", () => {
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const answers = { start: () => ({ timedOut: true }), "find-started": () => ok(contextWith({ reviews: { nodes: [{ id: "PRR_new", createdAt: "now" }] } })) };
+    const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(answers));
+    assert.deepEqual(names.slice(0, 3), ["start", "find-started", "write-marker"]);
+    assert.equal(result.status, "published");
+  });
+
+  test("more than 50 comments go out in several calls, numbered on so errors still name the right comment", () => {
+    let session = emptyInspectionSession();
+    for (let i = 0; i < 51; i++) session = upsertComment(session, { id: `c${i}`, target: { object: "alarm" }, text: `Comment ${i}` });
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session, facts: facts1 });
+    const { steps } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github());
+    const calls = steps.filter((s) => s.name.startsWith("threads-"));
+    assert.deepEqual(calls.map((s) => Object.keys(s.input.variables).length), [50, 1]);
+    assert.deepEqual(Object.keys(calls[1].input.variables), ["t50"]);
+  });
+
+  test("round 2: replies go in the pending review, threads are resolved only after the submit, and the record keeps round 1", () => {
+    const session = followUp(emptyInspectionSession(), "C1", "Still in alarm/: only the class was renamed.");
+    const confirm = confirmModel({ inspection: round2, diff: diff2, session, ...prepared2 });
+    const previous = parsePublishedRecord(fixture("publish/published-round1.md"));
+    const { names, steps, result } = drive(startPublish({ confirm, facts: prepared2.facts, inspection: round2, files, previous }), github());
+    assert.deepEqual(names, ["start", "write-marker", "replies-1", "submit", "resolve-1", "read-back", "write-record", "remove-marker"]);
+    assert.ok(names.indexOf("resolve-1") > names.indexOf("submit"), "a failed publish must never leave threads resolved");
+    assert.deepEqual(steps[2].input.variables.r0, { pullRequestReviewId: "PRR_new", pullRequestReviewThreadId: "PRRT_kwDOK8n1Ac5mQ1aA", body: "Still in alarm/: only the class was renamed." });
+    assert.deepEqual(steps[4].input.variables, { a0: { threadId: "PRRT_kwDOK8n1Ac5mQ1aB" } });
+    const record = parsePublishedRecord(result.record.text);
+    assert.equal(record.entries.find((e) => e.thread === "PRRT_kwDOK8n1Ac5mQ1aB").resolved, 2);
+    assert.equal(record.entries.find((e) => e.kind === "reply").replyTo, "C1");
+    assert.equal(record.entries.find((e) => e.thread === "PRRT_kwDOK8n1Ac5mQ1aD").source, "github", "a thread started on github.com and listed under Published is kept too");
+    assert.deepEqual(record.reviews.map((r) => r.round), [1, 2]);
+  });
+
+  test("a thread that can't be resolved doesn't undo the review: published, with a warning and the thread to retry", () => {
+    const confirm = confirmModel({ inspection: round2, diff: diff2, session: followUp(emptyInspectionSession(), "C1", "Still there."), ...prepared2 });
+    const fail = { "resolve-1": () => ({ code: 1, stdout: JSON.stringify({ data: { a0: null }, errors: [{ type: "FORBIDDEN", path: ["a0"], message: "Resource not accessible by integration" }] }) }) };
+    const { result } = drive(startPublish({ confirm, facts: prepared2.facts, inspection: round2, files }), github(fail));
+    assert.equal(result.status, "published");
+    assert.equal(result.toast.kind, "warning");
+    assert.deepEqual(result.unresolved.map((u) => u.publishedId), ["C2"]);
+    assert.match(result.toast.message, /couldn't be resolved/);
+  });
+
+  test("resolves only: no review and no marker, just the resolve call and the record", () => {
+    const confirm = confirmModel({ inspection: round2, diff: diff2, session: emptyInspectionSession(), ...prepared2 });
+    const { names, result } = drive(startPublish({ confirm, facts: prepared2.facts, inspection: round2, files }), github());
+    assert.deepEqual(names, ["resolve-1", "write-record"]);
+    assert.equal(result.status, "resolved");
+    assert.deepEqual(result.session, { verdict: null, findings: [], comments: 0, replies: 0, resolved: 1, url: null });
+  });
+
+  test("recovering an unrecorded publish reads its threads back and records the comments the marker kept", () => {
+    const confirm1 = confirmModel({ inspection: round1, diff: diff1, session: kept, facts: facts1 });
+    const marker = { reviewId: "PRR_new", round: 1, verdict: "comment", commit: HEAD, comments: confirm1.comments, replies: [] };
+    const markerReview = { id: "PRR_new", state: "COMMENTED", url: "https://github.com/acme/alarms/pull/412#pullrequestreview-9" };
+    const confirm = confirmModel({ inspection: round1, diff: diff1, session: emptyInspectionSession(), facts: facts1, marker, markerReview });
+    const readBack = { "read-back": () => ok({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: confirm1.comments.map((c, i) => ({ id: `PRRT_r${i}`, path: c.placement.path, subjectType: c.placement.kind === "line" ? "LINE" : "FILE", line: c.placement.line, comments: { nodes: [{ body: c.body, viewerDidAuthor: true, pullRequestReview: { id: "PRR_new", state: "COMMENTED" } }] } })) } } } } }) };
+    const { names, result } = drive(startPublish({ confirm, facts: facts1, inspection: round1, files }), github(readBack));
+    assert.deepEqual(names, ["read-back", "write-record", "remove-marker"]);
+    assert.equal(result.status, "recorded");
+    assert.deepEqual(parsePublishedRecord(result.record.text).entries.map((e) => e.thread), ["PRRT_r0", "PRRT_r1", "PRRT_r2"]);
+  });
+
+  test("gh missing or signed out stops before anything is read, with the command that fixes it", () => {
+    const missing = drive(preparePublish({ pr: 412 }), () => ({ spawnError: "spawn gh ENOENT" }));
+    assert.equal(missing.result.failure.kind, "gh-missing");
+    const out = drive(preparePublish({ pr: 412 }), () => ({ code: 4, stdout: "", stderr: fixture("publish/not-logged-in.txt") }));
+    assert.equal(out.result.failure.command, "gh auth login");
+  });
+
+  test("a PR number the repository doesn't have reads as no-pr", () => {
+    const answer = (step) => (step.name === "repo" ? ok(REPO) : { code: 1, stdout: JSON.stringify({ data: { viewer: { login: "r" }, repository: { pullRequest: null } }, errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: "Could not resolve to a PullRequest with the number of 412." }] }), stderr: "" });
+    assert.equal(drive(preparePublish({ pr: 412 }), answer).result.failure.kind, "no-pr");
+  });
+});
+
+describe("matching posted comments to their threads", () => {
+  test("a thread read back is matched on path and text; when the read-back misses it, the id the add call returned is used", () => {
+    const comments = [{ body: "A", placement: { path: "x.kt", kind: "file" } }, { body: "B", placement: { path: "y.kt", kind: "line", line: 3 } }];
+    const threads = [{ id: "T1", reviewId: "R", path: "x.kt", subjectType: "FILE", url: "u1", comments: [{ body: "A\r\n" }] }];
+    assert.deepEqual(matchPostedThreads(comments, threads, "R", new Map([[1, { thread: "T_add", url: "u2" }]])), [{ thread: "T1", url: "u1" }, { thread: "T_add", url: "u2" }]);
+  });
+});
+
+describe("the inspection header", () => {
+  test("names the commit it was written for, so comments land on the code that was inspected", () => {
+    assert.equal(round1.commit, HEAD.slice(0, 7));
+  });
+});

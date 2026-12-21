@@ -1,0 +1,25 @@
+{
+  "data": {
+    "viewer": {
+      "login": "reviewer"
+    },
+    "repository": {
+      "pullRequest": {
+        "id": "PR_kwDOK8n1Ac5x",
+        "number": 412,
+        "url": "https://github.com/acme/alarms/pull/412",
+        "state": "OPEN",
+        "isDraft": false,
+        "headRefOid": "a3f9c1d2e4b5a6978877665544332211aabbccdd",
+        "baseRefOid": "0011223344556677889900112233445566778899",
+        "viewerDidAuthor": false,
+        "author": {
+          "login": "author"
+        },
+        "reviews": {
+          "nodes": []
+        }
+      }
+    }
+  }
+}

@@ -179,3 +179,155 @@ the four good ones pass `architect check` with no warnings. Plans parse, lint an
   `publishState`. An empty Comment review is not offered.
 - **"Since round N"**: `viewBanner(diff, n, {unit: "round"})`; anchor/verdict/file-group changes mark a view changed ("anchors or verdicts changed").
 - Moves are labelled arrows (no `moved` class), per the lead.
+
+## Inspections: publishing, the pure half
+
+What exists: `core/publish.js` (the confirm model and the publish step machine), `core/github.js` (GraphQL documents, gh
+invocations as data, readers for gh results, failures in words), `core/published-record.js` (`.published.md` and the
+`.publishing` marker). Tests: `test/publish.test.mjs`, `test/github.test.mjs`, `test/published-record.test.mjs`; gh answers in
+`test/fixtures/publish/`. Nothing runs a process: the tab loops `step = nextStep(run)`, executes it, `run = advance(run, outcome)`.
+
+- **Programs**: `preparePublish` (read-only: `gh repo view`, the context query, the leftover marker's review, all thread pages in
+  round 2) → `confirmModel` → `startPublish` (review, resolve-only or recover). Step kinds: `gh` (`args`, `input` written as JSON to
+  `inputPath`, deleted afterwards), `write`, `remove`. Outcomes: `{code, stdout, stderr}`, `{spawnError}`, `{timedOut}`, `{ok}`/`{error}`.
+- **Commit**: the header line may carry `commit <sha>` (parsed into `inspection.commit`). Same as the head: post there. A full sha
+  that differs: post on it with a warning (spike). An abbreviated one that differs blocks ("run /inspect again"); none: current head
+  with a warning. **The guide should tell the agent to write `commit <headRefOid>` in the header** (not done: docs are another scope).
+- **Leftovers**: the marker is JSON with the review id *and the planned comments*. Pending review = marker id: deleted as the first
+  step of the publish (prepare stays read-only). Pending review not ours: blocked, never touched. Marker without pending whose review
+  was submitted: outcome `recover` (read back, record, nothing posted twice). Start timing out: the pending review found right after
+  is adopted (none existed when the confirm opened).
+- **Submit failure of any kind** re-reads the review state before rolling back; unreadable: `submit-unknown`, marker kept.
+- **Ranges** go out on their last line (single-line, as the spike advises); the confirm says "line 42 (of lines 40-42)".
+  A file-level symbol comment gets "About `symbol`:" in front unless the text names it already; the confirm shows the posted text.
+- **Resolves**: rows for fixed-as-stated, accepted and let-go threads; ticked only where `viewerCanResolve` and the viewer started the
+  thread; already resolved, started by others, unknown or refused rows are disabled with a reason. Resolves run after the submit;
+  failures leave the review published (`result.unresolved`). Follow-ups where GitHub refuses a reply, or without a thread id, block.
+- **Request changes with no comment, reply or summary** disables the button ("Say what to change"), pending manual test M9.
+- **The published record is cumulative**, rewritten each round: earlier entries kept, threads listed under Published but missing
+  (started on github.com) added with `source: github`, new comments `C<n+1>`, replies `R<n>` with `reply-to`, `resolved: round N`.
+  Comment entries put `thread, anchor, object` first so the inspection's Published parser reads them as is.
+- **Threads are matched** after submit on review id + path + text, then path + line; else the id the add call returned (M5 open).
+- `result.session` holds what `recordPublish` takes (verdict, findings, counts, url); the tab adds the hash.
+- Open: retrying unresolved threads after `recordPublish` (it clears `threads`); GitHub's exact "line not in the diff" message
+  (classified by keywords); whether AI comments should be labelled as such on GitHub.
+
+## Inspections, step 3: the guide (AGENTS.md, reference, examples, /inspect skill)
+
+What exists: an "Inspections" part at the end of `mods/architect/AGENTS.md` (loop for rounds 1 and 2, can/can't, preferences, reading
+the code, file format, anchors, triage, views, recommendations, check table), plus small edits at its top (project preferences file,
+`--inspect <pr>`, inspection rows in the files table). Reference pages `module-map.md`, `events.md`, `plan-vs-actual.md`,
+`review-vs-actual.md`, and an "In an inspection" section in `how-it-flows.md`. Examples `examples/inspect-rate-limiter/` (PR #214, small,
+Plan vs actual against the `rate-limit-gateway` plan, step 1 of 3), `examples/inspect-payments-split/` (PR #1342, 40 files: overview, one
+detail view, Events, set-aside box, moves) and `examples/inspect-mute-channels/` (PR #88, round 2, Review vs actual, a thread written on
+GitHub directly). Their diffs are real `git diff -M main...feature` output of small throwaway repos, so counts and line anchors are
+true; all three pass `architect check` with no problems, and every PNG was rendered and looked at (labels re-routed until nothing
+overlapped). The `/inspect` skill is `mods/architect/skill/inspect/SKILL.md`; `architect setup` installs both skills (a `SKILLS` map and
+`installSkill` in `bin/architect.mjs`), `uninstall.sh` removes both, and both leave a same-named skill that isn't ours alone (marker:
+the text "architect guide"). Tests: `test/install.test.mjs` covers `/inspect`; `test/vocabulary.test.mjs` keeps guide, reference and
+examples in step with the code (verdicts, anchor levels, triage answers, sections, list lines, the `commit` header, reference pages
+that exist, each example checked with no problems and pinned to a full sha).
+
+### Decisions taken
+
+- **Detail views are kind `Module map › <module>`**; the guide says the tab nests them under the overview by that kind (the UI must do so).
+- **Counts**: `+a −r` includes tests (numstat); the status counts (`9 new · 5 changed`) count non-test files.
+- **Set-aside box** is a plain shape with `{style.stroke-dash: 4}` (allowed by the lint) and `- aside <id>: <globs>`.
+- **Module anchor** = the file that defines the module when the PR changes it, else its central changed class; never a test,
+  generated or only-moved file.
+- **Header** carries `commit <full headRefOid>` (the full sha, so a moved head posts on the inspected version instead of blocking).
+  The skeleton's header now shows a `commit <full sha: …>` placeholder.
+- **Round 2** edits the same file: `round 2`, new commit, Review vs actual as V1, `## Published`. From the cumulative
+  `.published.md` the agent carries over only `thread`, `anchor`, `object` and the quote: the record's other fields (`round`, `author`,
+  `placement`, `url`, `reply-to`…) are not Published fields in `core/inspection.js`, and an unknown `- key:` line ends the field
+  block there (everything after it becomes note text). `R…` entries (follow-up replies) are not judged on their own.
+- **Reading the code** is left to the agent and preferences; the guide forbids switching the branch of a worktree the person works
+  in without asking and suggests a separate worktree as the default.
+- **Palette entry "Architect: open inspection" not added**: `main.js` has no inspection support yet; left to the UI agent.
+
+### Open
+
+- `diffViews` matches views by position, so putting Review vs actual first in round 2 (as the spec and guide say) marks every later
+  view "changed since round 1". Matching inspection views by kind and title would fix it (core/diff.js, not in this scope).
+- The published record's header comment says entries "use the same fields as the inspection's Published"; they don't (see above).
+  Either the parser accepts and ignores those keys, or the comment changes.
+
+## Inspections: views matched between rounds, Published entries copied from the record
+
+- `diffInspections` matches views by identity (`matchViewsByIdentity` in core/diff.js), in this order: same kind and title;
+  then, per kind, a lone view on each side (inspection titles are claims and get reworded); then views of one kind that share
+  the most objects (compiled ids when there are hits, else the shapes and edge ends in the d2 plus the list lines; at least 30%
+  overlap). Anything left is new or removed. Round 2 putting "Review vs actual" first no longer marks the other views changed.
+- Entries keep the round-2 view id; `beforeId` is added when the matched round-1 view had another id, and hits are looked
+  up under each side's own id. Removed entries keep their round-1 id and come last, so `views.find(v => v.id === …)` still
+  returns the live view first.
+- A reordered view is not a change and gets no label: moves are not shown in the inspection diff.
+- `diffViews` takes an optional `match`; without it (plans) matching is by position, exactly as before (tested).
+- "## Published" entries accept the record's own fields (`round`, `author`, `placement`, `source`, `url`, `reply-to`,
+  `resolved`) as fields, kept on `entry.record`, so a `C…` entry copied verbatim from `.published.md` keeps its quote and
+  no note text. The field-line pattern now allows hyphens (`reply-to`). The guide (AGENTS.md, review-vs-actual.md) says:
+  copy each `C…` entry as it is, then add `verdict`, `reply` and `actual` above the quote.
+- Not done: fields written below the quote still become note text (lint then warns "no verdict", which points the agent at it).
+
+## Inspections, steps 4 and 5: the Inspection tab and publishing
+
+What exists: one tab that adapts to its document. `main.js` picks the face by file name (`inspect-<n>.md` → Inspection tab, else
+Plan tab); either tab hands itself to the other (`Architect.adopt`) when `documentType` of the content says otherwise.
+`mod.json` adds "Architect: open inspection" (`tab.new` with props `{open: "inspection"}`), which lists the `.architect/inspect-<n>.md`
+of the space's folders (opens the only one, else a picker with PR number and title).
+
+UI modules: `ui/inspection-tab.js` (controller; `extends PlanTab`, so loading, d2/rsvg, zoom, watching are the Plan tab's own code),
+`ui/inspection-layout.js` (rail, footer with split publish button, verdict menu, publish notice, empty screens), `ui/findings.js`
+(right column), `ui/confirm-publish.js` (the confirm dialog), `ui/publisher.js` (step-machine executor with injected io, the publish
+gate, `confirmWith`), `ui/fake-gh.js` (debug-only fake gh). Shared: `layout.js renderFrame` (both tabs), `diagram.js` (new optional
+hooks `objectBadgesFor`, `verdictTagsFor`, `clickObject`), `comment.js` (landing block in inspection mode, finding editor), `bus.js`
+(`stash/unstash` for the confirm). New pure core: `core/inspection-view.js` (view tree, triage words, badges, findings column and
+n/p order, view for an object, landing options with diff lines, files by module, PR size). Tests: `test/inspection-view.test.mjs`,
+`test/publisher.test.mjs` (fake exec: success, submit failure with rollback, gh missing, timeout, double publish). 446 tests pass.
+
+### Decisions taken
+
+- **Click on an object selects it and opens the comment popup**, as in the Plan tab. While selected, the right column shows only that
+  object's findings and comments ("Showing alarm · Show all"); Esc clears. Selecting a finding switches to the view that holds its
+  object (current view first; anchors decide before d2 has compiled) and outlines it.
+- **Badges** (top-left corner of an object) count findings still in play (undecided or kept); yellow while any is undecided, accent once
+  all are kept. Dismissed and published findings drop out. Verdict tags (✓ ~ ✗ + ?) on claim-vs-actual views are drawn already.
+- **Drift findings are listed now** ("Drift from the plan", same card with the verdict in place of the triage chips): they were counted
+  in the footer's "to decide", and a count the column can't show breaks "counts always tell the truth". The next agent can restyle them.
+- **Keep and Dismiss toggle** (a second click goes back to undecided); the pressed state keeps the same size, so nothing jumps.
+  Edit opens the comment popup in finding mode ("Save and keep", "Use the agent's text").
+- **Keys**: n/p step through visible findings (stop at the ends, no wrap), y keep, x dismiss (both then move to the next), e/Enter edit,
+  c comment on the selected object (or the view), Esc clears. j/k/[ ]/arrows, = - 0 as before. Hints at the bottom of the column.
+- **Comment popup**: "Comment on <object>", the text box, then "Lands on <path> <where>" with up to four lines of that place from the
+  stored diff (added green, removed red). With more files in the module the row opens a list ("proposed" first); only a picked place is
+  stored (`placement`), so the proposed one keeps following the agent's anchors. No stored diff: one plain line instead.
+- **Files by module** show for any view with `- files`/`- aside` lines (built from those lines only, not anchors), plus "Not in any
+  module" so nothing is hidden; "Mark seen" collapses a group and is saved in the draft.
+- **Verdict**: in the split button's menu (Approve, Comment, Request changes with a line each, "default" tag) and again in the
+  confirm. Choosing the default stores null, so the default keeps following round-2 rules.
+- **Publish**: the footer button runs `preparePublish` (read-only gh) with its progress in the button and a strip above the footer, then
+  opens the confirm. The dialog computes `confirmModel` itself from the stashed inputs as the verdict, summary or ticks change; the tab
+  recomputes it before posting. Twice is impossible: one-use confirm token + `PublishGate` + the disabled button. Success: notice strip
+  with "View the review", toast, `recordPublish`, snapshot `snapshots/round<n>.md` for "since round" diffs. Failures: the words from
+  `github.js` in the strip (with its command and "Try again") and a toast.
+- **Worktree files** (marker, published record) are written through a temp file in the data folder and `cp`, removed with `rm -f`,
+  like the Plan tab's review.md. gh request JSON goes to `data/architect/<key>/gh/`.
+- **Test hooks** (props `debug: true`): `herdr-app do architect.debug` applies `data/architect/debug.json` (view, finding, object, keep,
+  dismiss, edit, comment, seen, notReal, verdictMenu, notice, reset, openComment, openFinding, publish, confirm). `simulate: "fake-gh"`
+  (+ `fail: "<step>"` or `"signed-out"`, `own: true`) publishes against a fake gh and writes the record under the data folder.
+
+### How it was verified
+
+`herdr-app check` passes (via `scripts/sync.sh`). Tabs opened with `herdr-app do tab.new` on copies of the three examples in a scratch
+folder (debug + fake gh), driven by debug.json and captured with `herdr-app shot`: round 1 with a kept finding, a selected finding
+(outline, expanded card), a comment pin, badges; the comment popup with landing lines; the verdict menu; the confirm (2 comments,
+verdicts); success strip and toast; the signed-out failure; the large example (nested "› payments" view, set-aside box). The Plan tab on
+the csv-export fixture looks as before. The palette's empty screen. Tabs were closed afterwards. Nothing was posted to GitHub.
+
+### Open
+
+- Round 2 in the right column (Published cards, Follow up / Accept / Let it go) is the next agent's; the confirm already renders replies
+  and resolve rows with ticks from `confirmModel`.
+- Badges are drawn as soon as d2 compiled; on a big view they can show for a moment before the picture appears.
+- Not exercised with real input: clicks, keys, typing in the popup and confirm, the outside click that closes the verdict menu.
+- The confirm's height is estimated from its row count; a very long list scrolls inside it.

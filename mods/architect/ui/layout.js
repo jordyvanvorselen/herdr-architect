@@ -13,16 +13,25 @@ import { windowToMod } from "../core/viewport.js";
 const RAIL = 248, SIDE = 336, PAD_X = 40;
 
 export function renderTab(tab, t, cx) {
-  const root = v_flex().id("architect").size_full().bg(t.background).text_color(t.foreground).text_size(13)
+  return renderFrame(tab, t, cx, { rail, side, footer, noDocument: noPlan, waiting, loading: "Opening the plan…" });
+}
+
+/**
+ * The frame both document tabs share: status screens, then rail | centre | side over the footer. `parts` supplies what
+ * differs by document type: rail, side, footer, the empty screens, and an optional floating `overlay` (a menu).
+ */
+export function renderFrame(tab, t, cx, parts) {
+  const { rail, side, footer, noDocument, waiting, loading, overlay = null, notice = null } = parts;
+  const root = v_flex().id("architect").relative().size_full().bg(t.background).text_color(t.foreground).text_size(13)
     .track_focus(tab.handle)
     .on_key_down((e, cx) => tab.key(e, cx))
     .on_size_change((size, cx) => { tab.size = size; cx.notify(); })
     .on_window_mouse_move((e, cx) => onWindowMove(tab, e, cx))
     .on_window_mouse_up("left", () => onWindowUp(tab));
-  if (tab.status === "noplan") return root.child(noPlan(tab, t));
+  if (tab.status === "noplan") return root.child(noDocument(tab, t));
   if (tab.status === "init" || tab.status === "loading") return root.child(centred(t, v_flex().items_center().gap(10)
     .child(dot(t.dim, 8).loop("opacity", { from: 0.25, to: 1, period: 1100 }))
-    .child(div().text_color(t.muted).child("Opening the plan…"))));
+    .child(div().text_color(t.muted).child(loading))));
   if (tab.status === "missing") return root.child(waiting(tab, t));
   const narrow = (windowToMod(tab.size, uiZoom())?.width ?? 1400) < 1180;
   return root
@@ -31,14 +40,16 @@ export function renderTab(tab, t, cx) {
       .child(centre(tab, t, cx))
       .child(side(tab, t, narrow ? 288 : SIDE)))
     .when(tab.showIssues && (tab.issues?.length ?? 0) > 0, (el) => el.child(issuesPanel(tab, t)))
-    .child(footer(tab, t));
+    .when(!!notice, (el) => { const n = notice(tab, t); return n ? el.child(n) : el; })
+    .child(footer(tab, t))
+    .when(!!overlay, (el) => el.child(overlay(tab, t)));
 }
 
-function centred(t, child) {
+export function centred(t, child) {
   return div().size_full().flex().items_center().justify_center().p(40).child(child);
 }
 
-function emptyCard(t, title, body, extra = null) {
+export function emptyCard(t, title, body, extra = null) {
   return v_flex().max_w(520).gap(12).items_start()
     .child(icon("doc", t.dim, 28))
     .child(div().text_size(18).font_semibold().child(title))
@@ -46,7 +57,7 @@ function emptyCard(t, title, body, extra = null) {
     .when(!!extra, (el) => el.child(extra));
 }
 
-function code(t, text) {
+export function code(t, text) {
   return div().px(8).py(3).rounded(6).bg(t.raised).border_1().border_color(t.border)
     .font_family(settings().font_family ?? "JetBrains Mono").text_size(12).text_color(t.foreground).child(text);
 }
@@ -132,14 +143,14 @@ function centre(tab, t, cx) {
     .on_size_change((size, cx) => { tab.centreSize = size; cx.notify(); });
   if (!plan.views.length) {
     return box.child(centred(t, emptyCard(t, "Nothing to show yet",
-      "The plan has no views. Each view is a \"### Kind: claim\" heading under \"## Views\" with one d2 block. The checks below say what is missing.")));
+      tab.noViewsText ?? "The plan has no views. Each view is a \"### Kind: claim\" heading under \"## Views\" with one d2 block. The checks below say what is missing.")));
   }
   const view = plan.views[tab.viewIndex];
   const size = windowToMod(tab.centreSize, uiZoom());
   const width = Math.max(320, (size?.width ?? 900) - 2 * PAD_X - 12);
   const maxHeight = Math.max(300, (size?.height ?? 700) * 0.74);
   const viewDiff = tab.diff?.views.find((v) => v.id === view.id);
-  const banner = viewBanner(viewDiff, tab.baseVersion);
+  const banner = tab.viewBannerText ? tab.viewBannerText(viewDiff) : viewBanner(viewDiff, tab.baseVersion);
   const removed = viewDiff?.objects?.removed ?? [];
   return box.child(v_flex().id("centre-scroll").size_full().overflow_y_scrollbar()
     .child(v_flex().w_full().px(PAD_X).pt(26).pb(40).gap(0)
@@ -209,7 +220,7 @@ function legend(tab, t) {
   return h_flex().pt(12).gap(16).items_center().text_size(11.5).text_color(t.dim)
     .child(item("new", "new")).child(item("changed", "changed")).child(item("removed", "removed"))
     .child(div().flex_1())
-    .child(div().child(tab.tools && !tab.tools.rsvg ? "Install librsvg (rsvg-convert) for sharper zoom" : `Click a box or an arrow to comment  ·  ${modKey()}scroll or pinch to zoom`));
+    .child(div().child(tab.tools && !tab.tools.rsvg ? "Install librsvg (rsvg-convert) for sharper zoom" : tab.legendHint ?? `Click a box or an arrow to comment  ·  ${modKey()}scroll or pinch to zoom`));
 }
 
 // ---------- right column ----------

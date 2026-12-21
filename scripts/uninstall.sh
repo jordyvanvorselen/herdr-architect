@@ -27,14 +27,16 @@ for agent in \
   "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" \
   "${HERMES_HOME:-$HOME/.hermes}"
 do
-  skill="$agent/skills/architect"
-  if [ -L "$skill" ]; then
-    echo "note: $skill is a link, left as it is"
-  elif grep -qs "architect guide" "$skill/SKILL.md"; then
-    rm "$skill/SKILL.md"
-    rmdir "$skill" 2>/dev/null || echo "note: $skill holds other files, left as it is"
-    echo "removed the skill from $skill"
-  fi
+  for name in architect inspect; do
+    skill="$agent/skills/$name"
+    if [ -L "$skill" ]; then
+      echo "note: $skill is a link, left as it is"
+    elif grep -qs "architect guide" "$skill/SKILL.md"; then
+      rm "$skill/SKILL.md"
+      rmdir "$skill" 2>/dev/null || echo "note: $skill holds other files, left as it is"
+      echo "removed the /$name skill from $skill"
+    fi
+  done
 done
 
 if [ -d "$dst" ]; then

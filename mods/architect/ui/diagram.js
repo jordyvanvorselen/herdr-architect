@@ -91,6 +91,17 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
     placed.push({ ...at, ...size });
     overlays.push(outline(box, color, { width: 1.5, fill: 0.06, pad, radius: 9 }).border_dashed(), tag(at, kind, color, t));
   }
+  // Verdict tags ("✓", "✗"…) of claim-vs-actual views, placed like change tags.
+  for (const [id, v] of tab.verdictTagsFor?.(view) ?? []) {
+    const r = byId.get(id);
+    if (!r || r.kind === "lifeline") continue;
+    const box = regionBox(r, vb, L.image);
+    const outer = { x: box.x - 5, y: box.y - 5, w: box.w + 10, h: box.h + 10 };
+    const size = { w: tagWidth(v.text), h: TAG_H };
+    const at = placeTag(outer, size, [...labelBoxes.filter((b) => b.id !== id), ...placed], L.frame);
+    placed.push({ ...at, ...size });
+    overlays.push(tag(at, v.text, v.color, t));
+  }
   for (const id of touched) {
     const r = byId.get(id);
     if (r) overlays.push(outline(regionBox(r, vb, L.image), t.accent, { width: 2, fill: 0.14 }));
@@ -108,6 +119,15 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
     overlays.push(div().absolute().left(box.x + box.w - 9).top(box.y - 9).w(18).h(18).rounded_full().flex().items_center().justify_center()
       .bg(t.accent).text_color(t.accent_foreground ?? t.background).text_size(10).font_bold().child(String(i + 1)));
   });
+
+  // Finding badges: how many findings are still in play on an object, on its top-left corner.
+  for (const [id, b] of tab.objectBadgesFor?.(view) ?? []) {
+    const r = byId.get(id);
+    if (!r) continue;
+    const box = regionBox(r, vb, L.image);
+    overlays.push(div().absolute().left(box.x - 9).top(box.y - 9).min_w(18).h(18).px(5).rounded_full().flex().items_center().justify_center()
+      .bg(t.background).border_1().border_color(b.color).text_color(b.color).text_size(10).font_bold().child(String(b.count)));
+  }
 
   const hitLayer = div().id("hits-" + view.id).absolute().inset_0()
     .when(!!hovered, (e) => e.cursor_pointer())
@@ -127,7 +147,8 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
     .on_click((_e, cx) => {
       if (tab.dragMoved || tab.drag?.moved) { tab.dragMoved = false; return; }
       const r = tab.hover && byId.get(tab.hover);
-      if (r) tab.openComment({ view: view.id, object: r.id, label: r.label ?? undefined }, cx);
+      if (r && tab.clickObject) tab.clickObject(view, r, cx);
+      else if (r) tab.openComment({ view: view.id, object: r.id, label: r.label ?? undefined }, cx);
     })
     .on_scroll_wheel((e, cx) => {
       if (e.modifiers?.platform || e.modifiers?.control) {

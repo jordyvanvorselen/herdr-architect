@@ -11,7 +11,7 @@ import { fixture } from "./helpers.mjs";
 
 const round1 = parseInspection(fixture("inspect-small/inspect-412.md"));
 const round2 = parseInspection(fixture("inspect-round2/inspect-412.md"));
-const [F1, F2, F3] = round1.findings;
+const [F1, F2] = round1.findings;
 const C = Object.fromEntries(round2.published.map((c) => [c.id, c]));
 const fresh = emptyInspectionSession();
 
