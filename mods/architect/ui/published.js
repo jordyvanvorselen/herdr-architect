@@ -19,7 +19,7 @@ export function publishedRows(tab, t, b) {
   if (!col.groups.length) b.add(quiet(t, tab.selectedObject ? "No published comment on this object." : "Nothing was published in earlier rounds."));
   for (const g of col.groups) {
     const open = g.open || tab.showFixed;
-    const ticked = g.items.filter((x) => x.decision.resolve).length;
+    const ticked = g.items.filter((x) => x.decision.resolve && !x.refusal).length;
     b.add(groupHeader(t, "pub-" + (g.key ?? "none"), {
       symbol: g.symbol, slot: g.symbol ? ["fixed as stated", "fixed differently", "not fixed", "disputed"].indexOf(g.key) : null, title: g.title, count: g.items.length, open,
       hint: g.open ? null : open ? null : ticked ? `${ticked} to resolve · show` : "show",

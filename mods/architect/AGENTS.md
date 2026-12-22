@@ -407,7 +407,9 @@ project chooses. Draw for their pass; find and triage for yours.
    `gh pr view <pr> --json number,title,body,baseRefName,headRefName,headRefOid,files`
    and `gh pr diff <pr> > .architect/inspect-<pr>.diff`. `check` and the tab read
    the changed files, their lines and where a comment can land from that file,
-   so neither goes online. Write `headRefOid`, the full sha, into the header as
+   so neither goes online. GitHub refuses the diff of a PR with more than 300
+   files (HTTP 406) and leaves the file empty: then fetch the PR's head and use
+   `git diff origin/<base>...<head sha>` instead. Write `headRefOid`, the full sha, into the header as
    `commit <sha>`: comments are placed on that version of the code. Read it
    again after storing the diff; if it moved, store both again.
 3. Get the PR's code and read it (see "Reading the code").

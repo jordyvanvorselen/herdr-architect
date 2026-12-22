@@ -524,3 +524,13 @@ the `readFile` io and the lock step, so its checks were moved into the suite ins
   (MANUAL-TEST.md G1, G5, G8 and the updated M3).
 - GitHub's exact error for deleting a submitted review is assumed, not observed (the run fails safely either way).
 - A two-tab race within the few milliseconds between `read-lock` and `claim` is not excluded (no atomic create in the io).
+
+## Inspections: after the first run on real GitHub
+
+- **Publish hung after the confirm.** I/O belongs to the view whose turn starts it, and Herdr cancels it when that view closes. A dialog's
+  `post()` woke the tab in the dialog's turn. `owner` can't name another view, so the tab now empties its inbox from its own
+  `cx.timer.every` (test/tabs.test.mjs). The debug hook posts from the tab itself, which is why earlier checks missed it. v0.1.1 has the same hang.
+- **Refused comments were lost.** `readAliased` counts a payload without its thread or comment as failed (`refusedSilently`), so the review rolls back.
+- **Two tabs:** the record is read on every load, or the second tab kept offering what the first had posted.
+- **⌘↵** inserts a line break before `submit` fires; core/typing.js takes it out. A click on a box finds its object on the press.
+- The confirm's height counts the own-PR note and the resolve heading, so the summary is in view.

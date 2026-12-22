@@ -14,13 +14,15 @@ Inspections: review a pull request as diagrams.
 - **Per-project preferences** in `.architect/AGENTS.local.md`, read after the global file. Name your reviewer skill there.
 - **The `architect` command** checks, renders and opens inspections, `init --inspect <pr>` writes a starter, and `--inspect <pr>` is short for `.architect/inspect-<pr>.md`. `setup` installs the `/inspect` skill next to `/architect`.
 - **Palette entry** "Architect: open inspection".
-- architect now uses the network, only through `gh` and only when you press Publish. The agent uses `gh` to read the PR when it writes an inspection.
+- architect now uses the network, only through `gh`: when you press Publish, and once to read your threads when round 2 opens. The agent uses `gh` to read the PR when it writes an inspection.
 - **Plans on another machine.** A Plan tab in a space on an SSH machine reads the plan there, and sends the review and `review.md` back there. Before, it looked for the path on your own computer and kept waiting. Diagrams are drawn on your computer, so d2 is needed there.
 - **The skills work in OpenCode, Pi and Hermes too.** `architect setup` installs them for every agent it finds, not just Claude Code, and uninstalling removes them from each. With the install prompt, any other agent puts the skills in its own skills folder.
 - **Works on Linux as well as macOS.** d2 and rsvg-convert are found however they were installed, including through mise and other version managers that only your shell knows about.
 - Diagrams use an installed font found through fontconfig when macOS's Arial is not there.
 - Install hints no longer assume Homebrew, and shortcuts show Ctrl instead of ⌘ outside macOS.
 - Fixed: installing a missing tool and reopening the Plan tab was not enough to pick it up.
+- Fixed: "Send anyway", "Approve anyway" and "Pick an agent" in the Plan tab could hang on "Sending…". Herdr cancels the work a dialog starts when that dialog closes, so the tab now does it itself.
+- Fixed: `⌘↵` no longer adds a line break to the comment at the cursor.
 
 ## 0.1.1 (2026-12-16)
 

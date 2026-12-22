@@ -107,6 +107,24 @@ describe("G4: no comment body is ever posted twice, whatever stops a publish", (
   });
 });
 
+describe("a comment GitHub can't place", () => {
+  test("takes the whole review back and names the comment, instead of going out as a review that silently lacks it", async () => {
+    const world = simWorld(draft());
+    const [first] = confirmWith(confirmBaseFrom({ inspection: INSPECTION_TEXT, diff: DIFF_TEXT, record: null, session: JSON.stringify(draft()) }, {})).model.comments;
+    world.unplaceable.add(first.placement.path);
+    const { result } = await world.publish();
+    assert.equal(result.status, "failed");
+    assert.equal(result.failure.kind, "line-not-in-diff");
+    assert.ok(result.failure.message.includes(first.placement.path), result.failure.message);
+    assert.doesNotMatch(result.failure.message, /GitHub said|null/, "GitHub gave no message to quote");
+    assert.deepEqual(world.visible(), [], "nothing is on the pull request");
+    assert.equal(world.pending(), null, "and no unsubmitted review is left behind");
+    assert.equal(world.files.has(FILES.published), false, "the record doesn't claim it was posted");
+    world.unplaceable.clear();
+    assert.equal((await world.publish()).result.status, "published", "the draft is kept, so the next press can still post it");
+  });
+});
+
 describe("G3: Publish compares the confirm with the files, not with the tab's memory", () => {
   test("an inspection saved after the confirm opened, before the watcher reloaded, is caught", () => {
     const texts = { inspection: INSPECTION_TEXT, diff: DIFF_TEXT, record: null, session: JSON.stringify(draft()) };

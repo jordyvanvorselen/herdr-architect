@@ -695,8 +695,8 @@ function advancePublish(run, outcome) {
     if (bad.length || !read.ok) {
       const first = bad[0];
       const comment = first ? run.confirm.comments[first.index] : null;
-      const kind = read.failure && read.failure !== "github" ? read.failure : first && looksLikeLineRefusal(first.message) ? "line-not-in-diff" : first?.kind ?? "github";
-      return rollBack(next, failure(kind, ghContext(run, { detail: first?.message ?? read.message, comment: comment ? commentInWords(comment) : null })));
+      const kind = read.failure && read.failure !== "github" ? read.failure : first && (first.refusedSilently || looksLikeLineRefusal(first.message)) ? "line-not-in-diff" : first?.kind ?? "github";
+      return rollBack(next, failure(kind, ghContext(run, { detail: first ? first.message : read.message, comment: comment ? commentInWords(comment) : null })));
     }
     return afterThreads(next, step.part + 1);
   }
@@ -709,7 +709,7 @@ function advancePublish(run, outcome) {
       const first = bad[0];
       const reply = first ? run.confirm.replies[first.index] : null;
       const kind = read.failure && read.failure !== "github" ? read.failure : first && first.kind !== "github" ? first.kind : "reply-refused";
-      return rollBack(next, failure(kind, ghContext(run, { detail: first?.message ?? read.message, comment: reply ? `the follow-up on ${reply.publishedId}` : null })));
+      return rollBack(next, failure(kind, ghContext(run, { detail: first ? first.message : read.message, comment: reply ? `the follow-up on ${reply.publishedId}` : null })));
     }
     return afterReplies(next, step.part + 1);
   }
@@ -733,7 +733,7 @@ function advancePublish(run, outcome) {
   if (name.startsWith("resolve-")) {
     const { done, failed: bad } = readAliased(read, "resolve", step.first, step.count);
     const resolved = [...run.resolved, ...[...done.keys()].map((i) => run.confirm.resolves[i].publishedId)];
-    const unresolved = [...run.unresolved, ...bad.map((b) => ({ publishedId: run.confirm.resolves[b.index].publishedId, thread: run.confirm.resolves[b.index].thread, message: b.message }))];
+    const unresolved = [...run.unresolved, ...bad.map((b) => ({ publishedId: run.confirm.resolves[b.index].publishedId, thread: run.confirm.resolves[b.index].thread, message: b.message ?? "GitHub gave no reason" }))];
     return resolveOrReadBack({ ...run, resolved, unresolved }, step.part + 1);
   }
   if (name.startsWith("read-back")) {

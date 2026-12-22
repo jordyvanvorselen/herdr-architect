@@ -38,6 +38,19 @@ describe("reading what gh returns", () => {
     assert.deepEqual(readAliased(read, "resolve", 0, 2).failed.map((f) => f.index), [0, 1]);
   });
 
+  test("an answer without the thread or comment it should have made failed: GitHub refuses a line or path it can't place without any error", () => {
+    // As github.com answered on 2026-12-22 for a line outside the diff, a line past the end of the file and an unknown path.
+    const threads = readGh({ code: 0, stdout: JSON.stringify({ data: { t0: { thread: { id: "PRRT_1" } }, t1: { thread: null } } }) });
+    assert.equal(threads.ok, true, "gh itself reports success");
+    const { done, failed } = readAliased(threads, "thread", 0, 2);
+    assert.deepEqual([...done.keys()], [0]);
+    assert.deepEqual(failed.map((f) => [f.index, f.refusedSilently, f.message]), [[1, true, null]]);
+    const reply = readGh({ code: 0, stdout: JSON.stringify({ data: { r0: { comment: null } } }) });
+    assert.equal(readAliased(reply, "reply", 0, 1).failed.length, 1);
+    const resolve = readGh({ code: 0, stdout: JSON.stringify({ data: { a0: { thread: null } } }) });
+    assert.equal(readAliased(resolve, "resolve", 0, 1).failed.length, 1);
+  });
+
   test("GitHub's messages map to the failures a person can act on", () => {
     const kind = (stderr, code = 1) => readGh({ code, stdout: "", stderr }).failure;
     assert.equal(kind("gh: Not Found (HTTP 404)"), "no-repo");
@@ -48,7 +61,9 @@ describe("reading what gh returns", () => {
     assert.equal(kind("error connecting to api.github.com"), "offline");
     assert.equal(kind("gh: API rate limit exceeded for user ID 1."), "rate-limited");
     assert.equal(kind("gh: Resource protected by organization SAML enforcement."), "sso");
-    assert.equal(classifyGhFailure({ message: "Can not approve your own pull request" }), "own-pr-verdict");
+    for (const verdict of ["approve", "request changes on"]) {
+      assert.equal(classifyGhFailure({ message: `Review Can not ${verdict} your own pull request`, errors: [{ type: "UNPROCESSABLE" }] }), "own-pr-verdict", `github.com's words for ${verdict}`);
+    }
   });
 
   test("repo view and the context query read into plain facts", () => {

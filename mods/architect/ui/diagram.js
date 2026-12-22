@@ -133,19 +133,25 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
       .bg(t.background).border_1().border_color(b.color).text_color(b.color).text_size(10).font_bold().child(String(b.count)));
   }
 
+  const objectAt = (at) => {
+    if (!at) return null;
+    const p = framePointToImage(local(at), L.image);
+    const r = p.x >= 0 && p.y >= 0 && p.x <= L.image.w && p.y <= L.image.h ? hitAt(hits, p, L.image.w) : null;
+    return r?.id ?? null;
+  };
+
   const hitLayer = div().id("hits-" + view.id).absolute().inset_0()
     .when(!!hovered, (e) => e.cursor_pointer())
     .when(canPan && !hovered, (e) => e.cursor_grab())
     .on_hover((inside, cx) => { if (!inside && tab.hover) { tab.hover = null; cx.notify(); } })
     .on_mouse_move((e, cx) => {
       if (tab.drag) return;
-      const p = framePointToImage(local(e.local_position), L.image);
-      const r = p.x >= 0 && p.y >= 0 && p.x <= L.image.w && p.y <= L.image.h ? hitAt(hits, p, L.image.w) : null;
-      const id = r?.id ?? null;
+      const id = objectAt(e.local_position);
       if (id !== tab.hover) { tab.hover = id; cx.notify(); }
     })
     .on_mouse_down("left", (e) => {
       tab.dragMoved = false;
+      tab.hover = objectAt(e.local_position);
       tab.drag = { start: e.position, pan: { ...L.image }, image: L.image, frame: L.frame, moved: false, view, canPan };
     })
     .on_click((_e, cx) => {

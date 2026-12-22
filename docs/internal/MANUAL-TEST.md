@@ -106,7 +106,7 @@ Before each Publish, read the confirm: every comment shows its full text, its pa
 | # | Do | Expect |
 |---|---|---|
 | M1 | PR A, round 1: keep one finding on a changed line, write one comment on a module and land it on `util.js` as a file comment. Verdict Comment, empty summary. Publish | The confirm shows both comments in full. On github.com: one review by you, two threads; the file comment sits at the file header of `util.js`, the line comment on its line. `.architect/inspect-<n>.published.md` lists both with thread ids. No `.publishing` file left |
-| M2 | Edit the inspection: point a finding's anchor at a line of `app.js` outside every hunk. Keep it, Publish | The tab says "A comment's line is not in the diff" (record GitHub's own message too). On github.com nothing new appears; Files changed shows no "Pending" badge, so no pending review is left |
+| M2 | Edit the inspection: point a finding's anchor at a line of `app.js` outside every hunk and keep it. Then add a made-up hunk for line 900 to the stored diff, anchor the finding there, add a second comment, Publish | First: the confirm says "Lands on the file: line … is not in the diff". Second: "A comment's line is not in the diff" and nothing is posted, not the second comment either. GitHub gives no message: it answers `thread: null` without an error. No pending review is left |
 | M3 | Quit Herdr (⌘Q) right after pressing Publish in the confirm, while the strip shows progress. Look at `.architect/inspect-<n>.publishing` | The file is there. Reopen Herdr and press Publish: within 3 minutes of the quit it says "A publish is already running for this pull request … clears by itself within 3 minutes"; after that it goes on. Either the confirm says "Your last publish did go out" with **Record it** (the review was submitted before the quit; on github.com it shows once; Record it posts nothing and brings the tab and `published.md` up to date), or it warns "An unfinished publish from earlier is removed first. Only you could see it." (the pending review is deleted, then the new review goes out once). Never two copies of the same comments. Repeat until you have seen both, or fail step 2 with a bad path to force the second |
 | M3b | Make Architect's own pending review stay behind (quit as in M3, before submit), then on github.com add a comment of your own to that pending review. Reopen and press Publish | Architect does not delete it: the confirm shows "You have an unsubmitted review on GitHub" and Publish stays off. Your hand-added comment is still in the pending review on github.com. Submit or discard it there; Publish then works |
 | M4 | On github.com start a review on PR A by hand (add a line comment with "Start a review", don't submit). Press Publish in the tab | "You have an unsubmitted review on GitHub … Architect leaves it alone." Nothing posted; your pending review on github.com is untouched. Discard it there afterwards |
@@ -117,7 +117,7 @@ Before each Publish, read the confirm: every comment shows its full text, its pa
 | M9 | **2nd** (someone else's PR): on PR B choose Request changes with no comment kept and an empty summary | The confirm asks for a summary line ("Say what to change"). If GitHub accepts an empty body, note that; the confirm must still be right |
 | M10 | Every row runs through Herdr started from the Dock. Then `gh auth logout`, press Publish; `gh auth login` again | All calls work without a terminal. Logged out: red strip "Sign in to GitHub" with `gh auth login` and Try again; after logging in, Try again publishes |
 | M11 | Land one file comment on `old.js` (deleted), one on `renamed.js`, one on the PNG. Publish | Each lands at its file's header on github.com, or the tab names the one GitHub refuses with its message (record which) |
-| M12 | A separate PR C that adds one file of 25,000 lines (`seq 1 25000 > big.txt`) or 400 small files. Run `gh pr diff`, then inspect and publish a line comment on a file GitHub doesn't render | Record what `gh pr diff` returns past the limit and what the tab shows: a clear message, never a silent half diff or a comment on the wrong line |
+| M12 | A separate PR C that adds one file of 25,000 lines (`seq 1 25000 > big.txt`). Publish a line comment on it, then a file comment. And a PR D with more than 300 files: run `gh pr diff` | GitHub takes no line comment on a file that large: "A comment's line is not in the diff", nothing posted; the file comment works. `gh pr diff` on PR D fails with HTTP 406 "exceeded the maximum number of files (300)" |
 | S3 | Open the confirm, then (in an editor or the agent) change the inspection file and save while it is still open. Press Publish in the confirm | Nothing is posted. "The inspection changed while this was open. Review it again." and the confirm reopens with the new content |
 | G8 | Open the same inspection in two tabs (`architect open --inspect <n>` twice). Press Publish in the first and, while its strip shows progress, press Publish in the second | The second says "A publish is already running for this pull request" and posts nothing; on github.com the review appears once |
 | G1 | Write a comment that starts with an indented code line and ends with spaces and a blank line. Publish | On github.com the comment keeps the indentation (it renders as a code block); the confirm showed the same |
@@ -125,3 +125,16 @@ Before each Publish, read the confirm: every comment shows its full text, its pa
 
 Afterwards: `gh repo delete <you>/architect-scratch --yes` (needs `gh auth refresh -s delete_repo` once), and remove the 2nd account's
 collaborator access if it was a real person's account.
+
+# Last run: 2026-12-22
+
+Run by an agent in a separate Herdr (own `HERDR_APP_HOME`, own core through `HC_SOCKET`), with real mouse and key events sent to
+that window only, against a private throwaway repository on github.com.
+
+- **Passed on real GitHub:** M1, M2, M3 (both outcomes), M3b, M4, M5, M6, M10, M11, M12, S3, G1, G5, G8. M7: the tab offers Comment
+  only; GitHub's own words are "Review Can not approve your own pull request" and "Review Can not request changes on your own pull request".
+- **Passed with the fake gh:** I1-I3, I5 (Keep and Dismiss by mouse), I6-I11, I13, I15, I16, I19, I20, I23-I25, I29, I30; the light theme.
+- **Passed in the Plan tab:** 3, 6, 7, 8, 12b (the terminal dialog), 13, 14, 16.
+- **Still needs a person:** M8 and M9 (a second GitHub account), and the plain-key shortcuts (I4, I5, I17, I20-I21 by key, row 10):
+  Herdr passes those to a tab only while its window is active.
+- Reading a covered window: `herdr-app shot` returns the last drawn frame, which can be older than what the tab knows.

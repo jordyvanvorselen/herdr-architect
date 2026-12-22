@@ -59,9 +59,9 @@ export const DELETE_REVIEW_MUTATION = `mutation Rollback($input: DeletePullReque
 }`;
 
 const ALIASED = Object.freeze({
-  thread: { prefix: "t", operation: "Threads", type: "AddPullRequestReviewThreadInput", field: "addPullRequestReviewThread", selection: "thread { id path line subjectType comments(first: 1) { nodes { url } } }" },
-  reply: { prefix: "r", operation: "Replies", type: "AddPullRequestReviewThreadReplyInput", field: "addPullRequestReviewThreadReply", selection: "comment { id url }" },
-  resolve: { prefix: "a", operation: "Resolve", type: "ResolveReviewThreadInput", field: "resolveReviewThread", selection: "thread { id isResolved }" },
+  thread: { prefix: "t", operation: "Threads", type: "AddPullRequestReviewThreadInput", field: "addPullRequestReviewThread", made: "thread", selection: "thread { id path line subjectType comments(first: 1) { nodes { url } } }" },
+  reply: { prefix: "r", operation: "Replies", type: "AddPullRequestReviewThreadReplyInput", field: "addPullRequestReviewThreadReply", made: "comment", selection: "comment { id url }" },
+  resolve: { prefix: "a", operation: "Resolve", type: "ResolveReviewThreadInput", field: "resolveReviewThread", made: "thread", selection: "thread { id isResolved }" },
 });
 
 /**
@@ -267,8 +267,9 @@ export function readReviewState(read) {
 }
 
 /**
- * The per-alias outcome of an aliased mutation: {done: Map(index -> payload), failed: [{index, message, kind}]}. An alias
- * whose payload is null without an error of its own failed too (GraphQL stops filling payloads after some errors).
+ * The per-alias outcome of an aliased mutation: {done: Map(index -> payload), failed: [{index, message, kind, refusedSilently}]}.
+ * An alias whose payload is null without an error of its own failed too (GraphQL stops filling payloads after some errors),
+ * and so did one whose payload holds no thread or comment: `refusedSilently`, with no message, as GitHub gave none.
  */
 export function readAliased(read, kind, first, count) {
   const a = ALIASED[kind];
@@ -277,7 +278,8 @@ export function readAliased(read, kind, first, count) {
   for (let i = first; i < first + count; i++) {
     const payload = read.data?.[a.prefix + i] ?? null;
     const error = read.errors.find((e) => e.index === i);
-    if (payload && !error) done.set(i, payload);
+    if (payload?.[a.made] && !error) done.set(i, payload);
+    else if (payload && !error) failed.push({ index: i, message: null, kind: "github", refusedSilently: true });
     else {
       const message = error?.message ?? (read.errors[0]?.message || read.message || "GitHub gave no answer for it");
       failed.push({ index: i, message, kind: classifyGhFailure({ message, errors: error ? [error] : [] }) });
@@ -318,7 +320,7 @@ const FAILURES = Object.freeze({
   "pr-merged": (ctx) => ({ title: `${PrName(ctx)} is already merged`, message: `${PrName(ctx)} was merged before this review went out. Raise what still matters in a new issue or a follow-up PR.`, url: ctx.url ?? null }),
   "head-moved": (ctx) => ({ title: "The PR changed since this inspection", message: `${PrName(ctx)} has new commits since this inspection${ctx.inspected && ctx.current ? ` (inspected ${ctx.inspected}, now ${ctx.current})` : ""}. Run /inspect ${ctx.pr ?? "<pr>"} again so the comments land on the current code.` }),
   "no-diff": (ctx) => ({ title: "The stored diff is missing", message: `Placing comments needs the PR's diff next to the inspection. Ask the agent to run gh pr diff ${ctx.pr ?? "<pr>"} > .architect/inspect-${ctx.pr ?? "<pr>"}.diff, then press Publish again.`, command: ctx.pr ? `gh pr diff ${ctx.pr} > .architect/inspect-${ctx.pr}.diff` : null }),
-  "line-not-in-diff": (ctx) => ({ title: "A comment's line is not in the diff", message: `GitHub refused ${ctx.comment ?? "a comment"}: its line is no longer part of the PR's diff. Nothing was posted. Run /inspect ${ctx.pr ?? "<pr>"} again to refresh the diff, or move the comment to its file in the comment popup.${said(ctx)}` }),
+  "line-not-in-diff": (ctx) => ({ title: "A comment's line is not in the diff", message: `GitHub refused ${ctx.comment ?? "a comment"}: it doesn't show that line in the PR's diff (the code moved on, or the file is too large). Nothing was posted. Move the comment to its file, or run /inspect ${ctx.pr ?? "<pr>"} again to refresh the diff.${said(ctx)}` }),
   "pending-review": (ctx) => ({ title: "You have an unsubmitted review on GitHub", message: `You started a review on ${prName(ctx)} on github.com that isn't submitted yet. GitHub allows one at a time: submit or discard it there, then press Publish again. Architect leaves it alone.`, url: ctx.url ?? null }),
   "own-pr-verdict": () => ({ title: "Not on your own pull request", message: "GitHub doesn't let the author approve or request changes on their own pull request. Choose Comment and publish again." }),
   "reply-refused": (ctx) => ({ title: "Can't reply in that thread", message: `GitHub doesn't let you reply in the thread of ${ctx.comment ?? "a published comment"} (it may be locked or gone). Withdraw the follow-up, or reply on GitHub.${said(ctx)}`, url: ctx.url ?? null }),

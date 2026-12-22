@@ -102,6 +102,7 @@ export class InspectionTab extends PlanTab {
     const [text, diffText, recordText, markerText] = await Promise.all([readText(this.planPath), readText(this.diffPath), readText(this.files.published), readText(this.files.publishing)]);
     if (gen !== this.gen) return;
     this.leftover = !!parsePublishingMarker(markerText);
+    this.useRecord(recordText);
     if (text == null) {
       this.status = "missing";
       this.text = null;
@@ -119,8 +120,6 @@ export class InspectionTab extends PlanTab {
     this.plan = parseInspection(text);
     this.pr = this.plan.pr ?? prFromPath(this.planPath);
     this.diffMap = diffText ? parseDiff(diffText) : null;
-    this.record = recordText ? parsePublishedRecord(recordText) : null;
-    this.recordDamaged = !publishedRecordIsComplete(recordText);
     this.status = "ready";
     this.viewIndex = Math.max(0, Math.min(this.viewIndex, this.plan.views.length - 1));
     if (this.selectedFinding && !this.plan.findings.some((f) => f.id === this.selectedFinding)) this.selectedFinding = null;
@@ -139,6 +138,11 @@ export class InspectionTab extends PlanTab {
     if (gen !== this.gen) return;
     cx.notify();
     await this.rasteriseAll(gen, cx);
+  }
+
+  useRecord(text) {
+    this.record = text ? parsePublishedRecord(text) : null;
+    this.recordDamaged = !publishedRecordIsComplete(text);
   }
 
   /**
@@ -687,7 +691,7 @@ export class InspectionTab extends PlanTab {
     // Each card is about 50 px plus its text, folded as the confirm folds it; very long lists scroll inside the dialog.
     const textLines = (text) => Math.max(1, foldText(text).lines.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 90)), 0) + (foldText(text).more ? 1 : 0));
     const cards = [...model.comments, ...model.replies].reduce((h, c) => h + 50 + 19 * textLines(c.body) + (c.note ? 18 : 0), 0);
-    const height = Math.max(340, Math.min(720, 250 + cards + model.resolves.length * 40 + (model.warnings.length + model.blockers.length) * 46));
+    const height = Math.max(340, Math.min(720, 280 + cards + model.resolves.length * 40 + (model.resolves.length ? 30 : 0) + (model.verdicts.some((v) => !v.enabled) ? 46 : 0) + model.warnings.length * 46 + model.blockers.length * 84));
     this.phase = "confirming";
     this.overlay({ mod: "architect", kind: "dialog", width: 600, height, props: { kind: "confirm-publish", key: this.key, token: this.confirmToken } });
   }
@@ -712,6 +716,7 @@ export class InspectionTab extends PlanTab {
     if (!base.inspection || !stillAsConfirmed(base, choices, msg.fingerprint)) {
       this.gate.end();
       this.phase = null;
+      this.useRecord(disk.record);
       const f = failure("inspection-changed");
       this.notice = { kind: "warning", title: f.title, message: f.message };
       this.openConfirm(choices);

@@ -147,7 +147,7 @@ Write your preferences in `~/.config/herdr-app/data/architect/AGENTS.local.md`, 
 
 ## Inspect a pull request
 
-<!-- Screenshot of the Inspection tab goes here: docs/inspection.png -->
+![The Inspection tab: views on the left, the module map in the middle with RedisCounter outlined, and the finding about it on the right, kept and ready to publish](docs/inspection.png)
 
 An inspection serves two passes in one place. Yours is about structure: what goes in which module, how files and packages are named, how events are used. The agent's is about bugs, found by a reviewer skill you choose.
 
@@ -266,7 +266,7 @@ If you don't want plans and inspections in git, add `.architect/` to your `.giti
 
 architect has no npm dependencies. Diagrams are drawn on your machine. A plan review goes to your agent's terminal, and from there it is handled like anything else you type to that agent.
 
-The mod itself goes online in one place: when you press **Publish** in the Inspection tab, it runs `gh` with your login to read the PR and post the review you confirmed. Nothing else in the tab or the `architect` command uses the network. To write an inspection, the agent runs `gh` itself to read the PR, its diff and its threads. It never posts: publishing is yours.
+The mod itself goes online only through `gh` with your login. When you press **Publish** in the Inspection tab, it reads the PR and posts the review you confirmed. When round 2 opens, it reads your threads once, to show which ones you can resolve. Nothing else in the tab or the `architect` command uses the network. To write an inspection, the agent runs `gh` itself to read the PR, its diff and its threads. It never posts: publishing is yours.
 
 ## Good to know
 

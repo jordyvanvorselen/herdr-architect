@@ -24,6 +24,8 @@ import { probeTools, hasCommand, compileView, rasterise, pngScale, pruneRenders 
 import { subscribe } from "./bus.js";
 import { renderTab } from "./layout.js";
 
+const INBOX_MS = 100;
+
 export class PlanTab {
   init(view, cx, path = null) {
     this.view = view;
@@ -106,12 +108,8 @@ export class PlanTab {
   start(cx) {
     this.status = "loading";
     this.inbox = subscribe(this.key);
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const msg = await this.inbox.next();
-        try { await this.receive(msg, cx); } catch { /* one bad message must not stop the tab listening */ }
-        cx.notify();
-      }
+    cx.timer.every(INBOX_MS, (cx) => {
+      for (const msg of this.inbox.take()) this.accept(msg, cx);
     });
     cx.spawn(async (cx) => {
       await ensureDir(this.rendersDir);
@@ -146,8 +144,8 @@ export class PlanTab {
   poll(cx) {
     cx.spawn(async (cx) => {
       for (;;) {
-        if (this.closed) return;
         await cx.sleep(appWindow()?.visible === false ? 10000 : 2500);
+        if (this.closed) return;
         const before = this.readError;
         const text = await this.readPlan();
         // load() cancels a render that is still running, so only call it for a new text.
@@ -155,6 +153,11 @@ export class PlanTab {
         else if (this.readError !== before) cx.notify();
       }
     });
+  }
+
+  async accept(msg, cx) {
+    try { await this.receive(msg, cx); } catch { /* one bad message must not stop the tab listening */ }
+    cx.notify();
   }
 
   readSession(text) {

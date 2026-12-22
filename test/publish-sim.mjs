@@ -23,7 +23,7 @@ export function simWorld(session) {
   const files = new Map();
   const reviews = new Map(); // id -> {id, state, createdAt, url, comments: [{body, path, kind}]}
   let clock = Date.parse("2026-12-21T15:00:00Z"), ids = 0;
-  const world = { files, reviews, session, flaky: new Set() };
+  const world = { files, reviews, session, flaky: new Set(), unplaceable: new Set() };
   world.now = () => new Date((clock += 1000)).toISOString();
   world.wait = (ms) => { clock += ms; };
   world.pending = () => [...reviews.values()].find((r) => r.state === "PENDING") ?? null;
@@ -84,6 +84,7 @@ export function simWorld(session) {
       if (alias.startsWith("a")) { data[alias] = { thread: { id: v.threadId, isResolved: true } }; continue; }
       if (!r || r.state !== "PENDING") return json({ data: null, errors: [{ message: "Could not resolve to a PullRequestReview", path: [alias] }] }, 1);
       const thread = `PRRT_${++ids}`;
+      if (alias.startsWith("t") && world.unplaceable.has(v.path)) { data[alias] = { thread: null }; continue; }
       if (alias.startsWith("t")) {
         if (apply) r.comments.push({ kind: "thread", thread, body: v.body, path: v.path, line: v.line ?? null, subjectType: v.subjectType });
         data[alias] = { thread: { id: thread, path: v.path, line: v.line ?? null, subjectType: v.subjectType, comments: { nodes: [{ url: "u/" + thread }] } } };

@@ -5,6 +5,7 @@ import { TextareaState, Textarea } from "gpui-base";
 import { props, closeOverlay, theme, settings } from "herdr";
 import { post } from "./bus.js";
 import { modKey } from "./files.js";
+import { textBeforeSubmit } from "../core/typing.js";
 import { div, h_flex, v_flex, button, icon, alpha } from "./style.js";
 
 export class CommentPopup {
@@ -12,6 +13,7 @@ export class CommentPopup {
     const p = props() ?? {};
     this.p = p;
     this.text = p.text ?? "";
+    this.before = this.text; // the text one change earlier
     this.choice = 0; // index into this.options; 0 is where the agent proposed
     this.options = [...(p.landing?.options ?? [])];
     if (p.landing) {
@@ -29,10 +31,11 @@ export class CommentPopup {
     this.area.set_soft_wrap(true);
     this.area.on("change", (_e, cx) => {
       const had = !!this.text.trim();
+      this.before = this.text;
       this.text = this.area.value();
       if (had !== !!this.text.trim()) cx.notify();
     });
-    this.area.on("submit", (e) => { if (e?.secondary) this.save(); });
+    this.area.on("submit", (e) => { if (e?.secondary) { this.text = textBeforeSubmit(this.before, this.text, this.area.selected_range().start); this.save(); } });
     this.handle = cx.focus_handle();
     this.area.focus();
     cx.timer.after(120, () => this.area.focus());

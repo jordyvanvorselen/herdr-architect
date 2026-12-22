@@ -4,6 +4,15 @@ Date: 2026-12-21. gh 2.101.0, github.com GraphQL schema as of that day. Scope: t
 
 **Nothing was posted.** Evidence comes from GitHub's docs, GraphQL schema introspection (`gh api graphql` with `__type`), read-only queries against this repo's PRs #1 and #2 and against public threads in `cli/cli`, `gh` runs that fail on purpose (no login, unknown repo, unknown PR), and the mod API declarations in `gpui-kit.d.ts`. Every write call below is therefore **unexecuted**. The manual test at the end is what turns them into verified calls.
 
+## Observed on real GitHub (2026-12-22)
+
+- `addPullRequestReviewThread` answers `{"thread": null}` with **no error and exit 0** for a line outside the diff, a line past the end of
+  the file, a path that isn't in the PR, and any line of a file too large to show (25,000 lines). A missing thread is a refusal.
+- Thread ids returned while the review is pending are the ids after submit. A reply added to a pending review lands inside its thread.
+- Bodies come back byte for byte, with leading spaces and trailing blank lines.
+- File comments work on deleted, renamed, binary and very large files.
+- `gh pr diff` fails above 300 files (HTTP 406, `too_large`).
+
 ## Verdicts
 
 | # | Assumption | Verdict |
