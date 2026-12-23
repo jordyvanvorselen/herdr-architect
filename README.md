@@ -271,9 +271,9 @@ The mod itself goes online only through `gh` with your login. When you press **P
 ## Good to know
 
 - It works wherever Herdr, d2 and a POSIX shell do. It is tested on macOS and Linux; Windows is not supported.
-- Plans on another machine work too, when you open that machine's spaces in your Herdr. Your own computer needs the mod and d2, because it draws the diagrams. A saved change shows up within a few seconds.
+- Plans and inspections on another machine work too, when you open that machine's spaces in your Herdr. Your own computer needs the mod and d2, because it draws the diagrams. A saved change shows up within a few seconds. An inspection is published by `gh` on that machine, with the login it has there.
 - There is one plan per worktree, and one inspection per pull request.
-- Inspections work with GitHub only, and only on your own computer: the Inspection tab does not read files on another machine yet.
+- Inspections work with GitHub only.
 - You can comment on boxes, arrows, views, steps and decisions, but not on a selected piece of text.
 - If you open the same plan in two Plan tabs, the last one to save its draft wins.
 
@@ -284,7 +284,7 @@ The mod itself goes online only through `gh` with your login. When you press **P
 | `architect: command not found` | Add `~/.local/bin` to your `PATH`. |
 | "One step left" | The mod is there but the command isn't. Run the line the tab shows. |
 | "d2 was not found" | [Install d2](https://d2lang.com/tour/install), check that `d2 --version` works in a new terminal, and reopen the tab. |
-| "Can't read the plan on …" | Herdr can't reach that machine. Check it under Settings > Machines; the tab keeps trying. |
+| "Can't read the plan on …" or "Can't read the inspection on …" | Herdr can't reach that machine. Check it under Settings > Machines; the tab keeps trying. |
 | "Waiting for the plan" for a plan on another machine | If the card doesn't name that machine, the mod on your own computer is older than the plan's. Update it there. |
 | Blurry diagrams when zoomed in | Install librsvg, check that `rsvg-convert --version` works, and reopen the tab. |
 | "No agent linked" or "The agent that opened this plan is gone" | Send anyway. Herdr asks which agent should get the review. |
@@ -293,6 +293,7 @@ The mod itself goes online only through `gh` with your login. When you press **P
 | "Sign in to GitHub" | Run `gh auth login` in a terminal, then press **Publish** again. Nothing was posted. |
 | "The PR has new commits since this inspection" in the confirm | Your comments go on the version you inspected. To review the new commits too, run `/inspect <pr>` again first. |
 | "The PR changed since this inspection" | The inspection doesn't pin the full commit it was written for. Run `/inspect <pr>` again. |
+| "Lost the connection to …" | Press **Publish** again when that machine is back. architect first checks what reached GitHub, so nothing is posted twice. |
 | "You have an unsubmitted review on GitHub" | Submit or discard your pending review on github.com. architect leaves it alone. |
 | "This view does not compile" | The tab shows d2's message and the line. Ask the agent to run `architect check` and fix it. |
 

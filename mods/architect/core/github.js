@@ -339,6 +339,8 @@ const FAILURES = Object.freeze({
     ? `${ctx.cause ?? "Something failed."} An unsubmitted review is left on GitHub; only you can see it, and the next publish removes it.`
     : `${ctx.cause ?? "Something failed."} An unsubmitted review is left on GitHub; only you can see it. Open ${prName(ctx)}, go to Files changed and discard the pending review (Review changes, then Cancel review), then press Publish again.`, url: ctx.url ?? null }),
   "submit-unknown": (ctx) => ({ title: "Not sure the review went out", message: `GitHub didn't confirm the review and couldn't be asked again. Open ${prName(ctx)} on GitHub to look; pressing Publish again cleans up if it didn't go out.`, url: ctx.url ?? null }),
+  unreachable: (ctx) => ({ title: `Can't reach ${ctx.machine ?? "the other machine"}`, message: `The inspection is on ${ctx.machine ?? "another machine"}, and Herdr can't reach it${ctx.detail ? ` (${ctx.detail.replace(/\.$/, "")})` : ""}. Nothing was posted. Check it under Settings > Machines, then press Publish again.` }),
+  "connection-lost": (ctx) => ({ title: `Lost the connection to ${ctx.machine ?? "the other machine"}`, message: `The connection went while publishing, so it isn't certain what reached ${prName(ctx)}. Press Publish again when ${ctx.machine ?? "the machine"} is back: architect first checks what went out, so nothing is posted twice.`, url: ctx.url ?? null }),
   github: (ctx) => ({ title: "GitHub refused", message: `${ctx.detail ? ctx.detail.replace(/\.?$/, ".") : "GitHub returned an error."} Nothing was posted; press Publish again, or check ${prName(ctx)} on GitHub.`, url: ctx.url ?? null }),
 });
 

@@ -534,3 +534,14 @@ the `readFile` io and the lock step, so its checks were moved into the suite ins
 - **Two tabs:** the record is read on every load, or the second tab kept offering what the first had posted.
 - **⌘↵** inserts a line break before `submit` fires; core/typing.js takes it out. A click on a box finds its object on the press.
 - The confirm's height counts the own-PR note and the resolve heading, so the summary is in view.
+
+## Inspections on another machine
+
+- `ui/worktree.js` holds every file and `gh` call of an inspection's worktree, here or on the tab's machine. Drafts, snapshots and
+  renders stay on the person's computer, under the key that includes the machine.
+- **gh runs on that machine**, in the worktree: only there can it resolve the repository, and the agent already uses its login.
+- **A lost connection is "no answer"**, never "gh missing": GitHub may have applied the call, so the run checks or keeps its marker.
+  A file that can't be read is an error, not a missing file, or a marker could be overlooked.
+- Texts go over in chunks (Linux takes 128 KB per argument), into a `.part` file that is renamed. Requests go in a `mktemp -d` folder.
+- The poll compares all four files, as a diff or record can change alone.
+- Tested with stand-ins for Herdr's modules (test/remote-inspection.test.mjs). **Open:** not run over a real SSH connection (MANUAL-TEST.md I31).

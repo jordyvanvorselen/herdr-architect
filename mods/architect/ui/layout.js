@@ -80,13 +80,18 @@ function noPlan(tab, t) {
 }
 
 function waiting(tab, t) {
+  return waitingFor(tab, t, "plan");
+}
+
+/** The screen while there is no document yet; `what` is "plan" or "inspection". */
+export function waitingFor(tab, t, what) {
   if (tab.readError) {
-    return centred(t, emptyCard(t, `Can't read the plan on ${tab.machine}`,
-      "This tab keeps trying and shows the plan as soon as it can be read. Herdr says:",
+    return centred(t, emptyCard(t, `Can't read the ${what} on ${tab.machine}`,
+      `This tab keeps trying and shows the ${what} as soon as it can be read. Herdr says:`,
       v_flex().gap(10).child(code(t, tab.readError)).child(code(t, `${tab.machine}: ${tab.planPath}`))));
   }
-  return centred(t, emptyCard(t, "Waiting for the plan",
-    "Nothing is at this path yet. The agent writes the plan there, and this tab shows it as soon as it appears.",
+  return centred(t, emptyCard(t, "Waiting for the " + what,
+    `Nothing is at this path yet. The agent writes the ${what} there, and this tab shows it as soon as it appears.`,
     v_flex().gap(10).child(code(t, tab.machine ? `${tab.machine}: ${tab.planPath}` : tab.planPath))
       .child(h_flex().gap(8).items_center().child(dot(t.working ?? t.accent, 7).loop("opacity", { from: 0.25, to: 1, period: 1200 }))
         .child(div().text_size(12).text_color(t.dim).child(tab.machine ? `Checking ${tab.machine} every few seconds` : "Watching the folder")))));
@@ -125,8 +130,13 @@ function rail(tab, t, width) {
       }))))
     .child(v_flex().flex_none().px(20).py(14).gap(3).border_t(1).border_color(t.border)
       .child(div().text_size(11).text_color(t.dim).truncate().child(shortPath(tab)))
-      .when(!!tab.machine, (el) => el.child(div().text_size(11).text_color(tab.readError ? t.ansi3 : t.dim).truncate()
-        .child(tab.readError ? `can't read from ${tab.machine}, trying again` : `on ${tab.machine}`))));
+      .when(!!tab.machine, (el) => el.child(machineLine(tab, t))));
+}
+
+/** In the rail of a document on another machine: which one, or that it can't be read right now. */
+export function machineLine(tab, t) {
+  return div().text_size(11).text_color(tab.readError ? t.ansi3 : t.dim).truncate()
+    .child(tab.readError ? `can't read from ${tab.machine}, trying again` : `on ${tab.machine}`);
 }
 
 function shortPath(tab) {

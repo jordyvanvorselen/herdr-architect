@@ -60,6 +60,7 @@ add `"others":["C4"]` to the props to have the fake gh say someone else started 
 
 | # | Do | Expect |
 |---|---|---|
+| I31 | From another computer, open a space on this machine and its Inspection tab (use a throwaway PR), then publish | The rail says "on <machine>"; an edit or a new diff shows within about 3 s; the review is posted by that machine's `gh` login and `.published.md` appears there. Cut the connection: the inspection stays, the rail says it can't be read, and Publish says "Can't reach <machine>" |
 | I16 | Open the Plan vs actual view | Right column is "Drift": plan version and approval date, "This PR: steps …", the tally ✓ ~ ✗ +; cards under Missing, Built differently, Unplanned; "As planned" collapsed; decisions with honoured / not honoured. In the diagram a missing part has a dashed red outline, an unplanned one a heavy purple border, every judged part a tag that covers no label; the legend names the four verdicts |
 | I17 | Click a drift card, then press n, y, x | The object is outlined; n moves to the next card; y turns it into "Will comment" (footer "1 AI kept"), x dismisses; Publish lists the kept drift item like any comment |
 | I18 | Click "Comment" on a drift item that has no finding (or on a box) | The comment popup for that object opens; the comment lands like any other |

@@ -27,7 +27,8 @@ import { renderTab } from "./layout.js";
 const INBOX_MS = 100;
 
 export class PlanTab {
-  init(view, cx, path = null) {
+  /** `path` and `machine` come from a tab that found this document and handed it over; otherwise the props name it. */
+  init(view, cx, path = null, machine = undefined) {
     this.view = view;
     const p = props() ?? {};
     const docPath = path ?? p.plan ?? null;
@@ -53,7 +54,11 @@ export class PlanTab {
     if (docPath) this.usePlan(docPath);
     else this.status = "noplan";
     if (checking()) return;
-    if (this.planPath) this.locate(cx);
+    if (path && machine !== undefined) {
+      this.usePlan(path, machine);
+      this.terminal = addressOn(machine, this.terminal);
+      this.start(cx);
+    } else if (this.planPath) this.locate(cx);
     else this.discover(cx);
     cx.spawn(async (cx) => {
       for (;;) {
@@ -140,6 +145,12 @@ export class PlanTab {
     }
   }
 
+  /** Whether the machine now holds something else than what was loaded; false when it can't be reached. */
+  async hasNews() {
+    const text = await this.readPlan();
+    return text !== undefined && text !== this.text;
+  }
+
   /** watchFolder only sees this computer, so a plan on another machine is read again every few seconds. */
   poll(cx) {
     cx.spawn(async (cx) => {
@@ -147,9 +158,8 @@ export class PlanTab {
         await cx.sleep(appWindow()?.visible === false ? 10000 : 2500);
         if (this.closed) return;
         const before = this.readError;
-        const text = await this.readPlan();
         // load() cancels a render that is still running, so only call it for a new text.
-        if (text !== undefined && text !== this.text) await this.load(cx);
+        if (await this.hasNews()) await this.load(cx);
         else if (this.readError !== before) cx.notify();
       }
     });
@@ -209,7 +219,7 @@ export class PlanTab {
       cx.notify();
       return;
     }
-    if (documentType(text) === "inspection" && this.view.adopt) { this.view.adopt("inspection", this.planPath, cx); return; }
+    if (documentType(text) === "inspection" && this.view.adopt) { this.view.adopt("inspection", this.planPath, cx, this.machine); return; }
     const themeText = this.themeText();
     if (!force && text === this.text && themeText === this.lastTheme) return;
     this.text = text;

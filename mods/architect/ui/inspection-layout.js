@@ -7,7 +7,7 @@ import { viewTree, prSize } from "../core/inspection-view.js";
 import { commitsSince } from "../core/claims.js";
 import { verdictOptions, VERDICT_LABELS } from "../core/publish.js";
 import { div, h_flex, v_flex, alpha, sectionLabel, dot, icon, button, iconButton, pill } from "./style.js";
-import { renderFrame, centred, emptyCard, code } from "./layout.js";
+import { renderFrame, centred, emptyCard, code, waitingFor, machineLine } from "./layout.js";
 import { side } from "./findings.js";
 import { tildePath } from "./files.js";
 
@@ -39,18 +39,14 @@ function noDocument(tab, t) {
       .child(pill(t, "PR #" + c.pr, { color: t.accent }))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().text_size(12.5).child(c.title ?? "Untitled inspection"))
-        .child(div().truncate().text_size(11).text_color(t.dim).child(tildePath(c.folder))))));
+        .child(div().truncate().text_size(11).text_color(t.dim).child(tab.candidatesOn ? `${tab.candidatesOn}: ${c.folder}` : tildePath(c.folder))))));
   }
   return centred(t, emptyCard(t, list?.length > 1 ? "Which pull request?" : "No inspection open",
     "An agent turns a pull request into diagrams with /inspect, writes .architect/inspect-<pr>.md in its worktree and opens it here. You keep or dismiss its findings, add your own comments, and publish one GitHub review.", extra));
 }
 
 function waiting(tab, t) {
-  return centred(t, emptyCard(t, "Waiting for the inspection",
-    "Nothing is at this path yet. The agent writes the inspection there, and this tab shows it as soon as it appears.",
-    v_flex().gap(10).child(code(t, tab.planPath))
-      .child(h_flex().gap(8).items_center().child(dot(t.working ?? t.accent, 7).loop("opacity", { from: 0.25, to: 1, period: 1200 }))
-        .child(div().text_size(12).text_color(t.dim).child("Watching the folder")))));
+  return waitingFor(tab, t, "inspection");
 }
 
 // ---------- left rail ----------
@@ -96,7 +92,8 @@ function rail(tab, t, width) {
           .child(div().text_size(12.5).line_height(1.4).text_color(active ? t.foreground : t.muted).child(v.title || v.heading));
       }))))
     .child(v_flex().flex_none().px(20).py(14).gap(3).border_t(1).border_color(t.border)
-      .child(div().text_size(11).text_color(t.dim).truncate().child(shortPath(tab))));
+      .child(div().text_size(11).text_color(t.dim).truncate().child(shortPath(tab)))
+      .when(!!tab.machine, (el) => el.child(machineLine(tab, t))));
 }
 
 function shortPath(tab) {

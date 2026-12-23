@@ -31,12 +31,12 @@ export default class Architect extends View {
     this.face.init(this, cx);
   }
 
-  /** Hands the tab to the other document type, keeping the path it found (a plan.md that holds an inspection, say). */
-  adopt(kind, path, cx) {
+  /** Hands the tab to the other document type, keeping the path and machine it found (a plan.md that holds an inspection, say). */
+  adopt(kind, path, cx, machine = null) {
     if (!TABS[kind] || this.face instanceof TABS[kind]) return;
     this.face.close?.(cx);
     this.face = new TABS[kind]();
-    this.face.init(this, cx, path);
+    this.face.init(this, cx, path, machine);
     cx.notify();
   }
 

@@ -1,7 +1,7 @@
 // The Inspection tab: a pull request as diagrams, the agent's findings to keep or dismiss, the person's own comments,
 // and one button that publishes them as a GitHub review. Built on the Plan tab: the same loading, rendering, zoom
 // and watching; what differs is the document, the session, the right column, the footer and publishing.
-import { props, theme, exec, notify, openOverlay, closeOverlay, spaces, panes, appHome } from "herdr";
+import { props, theme, exec, notify, openOverlay, closeOverlay, spaces, panes, readTextFile } from "herdr";
 import { PlanTab } from "./plan-tab.js";
 import { parseInspection, documentType, storedDiffPath, prFromPath, verdictTags, VERDICTS } from "../core/inspection.js";
 import { planKey } from "../core/plan.js";
@@ -21,6 +21,7 @@ import { preparePublish, startPublish, foldText } from "../core/publish.js";
 import { failure } from "../core/github.js";
 import { parsePublishingMarker, parsePublishedRecord, publishedRecordIsComplete } from "../core/published-record.js";
 import { DATA_ROOT, ensureDir, readText, writeText, modKey } from "./files.js";
+import { createWorktree } from "./worktree.js";
 import { compileView } from "./pipeline.js";
 import { stash, post } from "./bus.js";
 import { runProgram, publishFiles, confirmWith, confirmBaseFrom, stillAsConfirmed, PublishGate } from "./publisher.js";
@@ -29,7 +30,7 @@ import { fakeGh, fakeGhWanted } from "./fake-gh.js";
 import { VERDICT_TONES } from "./cards.js";
 
 export class InspectionTab extends PlanTab {
-  init(view, cx, path = null) {
+  init(view, cx, path = null, machine = undefined) {
     this.selectedFinding = null;
     this.selectedObject = null;
     this.focusKey = null; // a selected card that is not a finding: "obj:<id>" (a verdict without a finding) or "thread:<C id>"
@@ -50,20 +51,21 @@ export class InspectionTab extends PlanTab {
     this.diffMap = null;
     this.noViewsText = "The inspection has no views yet. Each view is a \"### Kind: claim\" heading under \"## Views\" with one d2 block.";
     this.legendHint = `Click a box to comment  ·  n p step through the column  ·  ${modKey()}scroll to zoom`;
-    super.init(view, cx, path);
+    super.init(view, cx, path, machine);
   }
 
   get inspection() {
     return this.plan;
   }
 
-  usePlan(path) {
-    super.usePlan(path);
+  usePlan(path, machine = null) {
+    super.usePlan(path, machine);
+    this.onDisk = null; // the files as last read: {text, diffText, recordText, markerText}
+    this.worktree = createWorktree({ machine, cwd: this.cwd, appDir: this.dataDir, exec, readTextFile, readLocal: readText, writeLocal: writeText });
     this.diffPath = storedDiffPath(path);
     this.files = publishFiles(path);
     // Test hook: a fake gh writes its record under the app folder, never into the worktree.
     if (this.fakeGh()) this.files = publishFiles(this.dataDir + "/fake/" + path.split("/").pop());
-    this.ghDir = this.dataDir + "/gh";
     this.pr = prFromPath(path);
   }
 
@@ -97,12 +99,36 @@ export class InspectionTab extends PlanTab {
 
   // ---------- loading ----------
 
+  /** The inspection and the files next to it, read together; null when their machine can't be reached (`readError` says why). */
+  async readFiles() {
+    const read = (path) => this.worktree.read(path);
+    try {
+      const [text, diffText, recordText, markerText] = await Promise.all([read(this.planPath), read(this.diffPath), read(this.files.published), read(this.files.publishing)]);
+      this.readError = null;
+      return { text, diffText, recordText, markerText };
+    } catch (e) {
+      this.readError = String(e?.message ?? e);
+      return null;
+    }
+  }
+
+  async hasNews() {
+    const now = await this.readFiles();
+    return !!now && Object.keys(now).some((k) => now[k] !== this.onDisk?.[k]);
+  }
+
   async load(cx, force = false) {
     const gen = ++this.gen;
-    const [text, diffText, recordText, markerText] = await Promise.all([readText(this.planPath), readText(this.diffPath), readText(this.files.published), readText(this.files.publishing)]);
+    const read = await this.readFiles();
     if (gen !== this.gen) return;
-    this.leftover = !!parsePublishingMarker(markerText);
-    this.useRecord(recordText);
+    if (read) {
+      const { recordText, markerText } = read;
+      this.onDisk = read;
+      this.leftover = !!parsePublishingMarker(markerText);
+      this.useRecord(recordText);
+    }
+    // A machine that can't be reached for a moment must not take away the inspection someone is reviewing.
+    const { text, diffText } = this.onDisk ?? { text: null, diffText: null };
     if (text == null) {
       this.status = "missing";
       this.text = null;
@@ -110,7 +136,7 @@ export class InspectionTab extends PlanTab {
       cx.notify();
       return;
     }
-    if (documentType(text) === "plan" && this.view.adopt) { this.view.adopt("plan", this.planPath, cx); return; }
+    if (documentType(text) === "plan" && this.view.adopt) { this.view.adopt("plan", this.planPath, cx, this.machine); return; }
     const themeText = this.themeText();
     if (!force && text === this.text && diffText === this.diffText && themeText === this.lastTheme) return;
     const sameDoc = text === this.text && themeText === this.lastTheme;
@@ -172,7 +198,7 @@ export class InspectionTab extends PlanTab {
   /** The approval of the plan a Plan vs actual view judges, from the Plan tab's own state of .architect/plan.md, when there is one. */
   async readPlanApproval(gen) {
     const planPath = this.planPath.replace(/[^/]+$/, "plan.md");
-    const [planText, stateText] = await Promise.all([readText(planPath), readText(DATA_ROOT() + "/" + planKey(planPath) + "/state.json")]);
+    const [planText, stateText] = await Promise.all([this.worktree.read(planPath).catch(() => null), readText(DATA_ROOT() + "/" + planKey(planPath, this.machine) + "/state.json")]);
     if (gen !== this.gen) return;
     this.planApproval = planText && stateText ? planApproval(parseSession(stateText)) : null;
   }
@@ -272,8 +298,7 @@ export class InspectionTab extends PlanTab {
     const round = this.session.round;
     cx.spawn(async (cx) => {
       try {
-        await ensureDir(this.ghDir);
-        const run = await runProgram(preparePublish({ pr: this.pr, round2: true, marker: null, ghDir: this.ghDir }), this.io());
+        const run = await this.worktree.withRequests((ghDir) => runProgram(preparePublish({ pr: this.pr, round2: true, marker: null, ghDir }), this.io()));
         if (this.closed || this.phase || this.session?.round !== round || run.result.status !== "ready") return;
         this.knownThreads = run.result.threads ?? null;
         this.facts ??= run.result.facts;
@@ -568,30 +593,15 @@ export class InspectionTab extends PlanTab {
   }
 
   io() {
-    const home = appHome() + "/";
+    const wt = this.worktree;
     const p = props() ?? {};
     const fake = this.fakeGh() ? fakeGh({ pr: this.pr, commit: this.plan?.commit, own: !!p.own, fail: p.fail ?? null, published: this.plan?.published ?? [], others: p.others ?? [] }) : null;
-    const readInput = async (args) => JSON.parse((await readText(args[args.indexOf("--input") + 1])) ?? "null");
+    const readInput = async (args) => JSON.parse((await wt.read(args[args.indexOf("--input") + 1])) ?? "null");
     return {
-      exec: fake ? (cmd, args) => fake(cmd, args, { readInput }) : (cmd, args, { timeout } = {}) => exec(cmd, args, { cwd: this.cwd, timeout }),
-      readFile: (path) => readText(path),
-      writeFile: async (path, text) => {
-        if (path.startsWith(home)) return writeText(path, text);
-        // Files in the worktree (.architect/…) go through cp: the mod writes under the app folder only. They are copied next
-        // to their target and renamed over it, so a crash never leaves a half-written marker or published record.
-        const tmp = `${this.dataDir}/outgoing-${Math.random().toString(36).slice(2, 10)}.tmp`;
-        await writeText(tmp, text);
-        try {
-          const part = path + ".part";
-          const r = await exec("cp", [tmp, part]);
-          if (r.code !== 0) throw new Error((r.stderr || "cp failed").trim());
-          const m = await exec("mv", ["-f", part, path]);
-          if (m.code !== 0) throw new Error((m.stderr || "mv failed").trim());
-        } finally {
-          exec("rm", ["-f", tmp]).catch(() => {});
-        }
-      },
-      removeFile: async (path) => { await exec("rm", ["-f", path]); },
+      exec: fake ? (cmd, args) => fake(cmd, args, { readInput }) : (_gh, args, options) => wt.gh(args, options),
+      readFile: (path) => wt.read(path),
+      writeFile: (path, text) => wt.write(path, text),
+      removeFile: (path) => wt.remove(path),
     };
   }
 
@@ -605,7 +615,8 @@ export class InspectionTab extends PlanTab {
 
   /** The inspection, stored diff, published record and draft as the files hold them now. */
   async readFromDisk() {
-    const [inspection, diff, record, session] = await Promise.all([readText(this.planPath), readText(this.diffPath), readText(this.files.published), this.readSessionText()]);
+    const read = (path) => this.worktree.read(path);
+    const [inspection, diff, record, session] = await Promise.all([read(this.planPath), read(this.diffPath), read(this.files.published), this.readSessionText()]);
     return { inspection, diff, record, session };
   }
 
@@ -617,7 +628,7 @@ export class InspectionTab extends PlanTab {
     if (text == null || publishedRecordIsComplete(text)) return null;
     const io = this.io();
     for (const path of [this.files.published + ".bak", `${this.files.published}.${Date.now()}.bak`]) {
-      const existing = await readText(path);
+      const existing = await this.worktree.read(path);
       if (existing === text) return path;
       if (existing != null) continue;
       try { await io.writeFile(path, text); return path; } catch { return null; }
@@ -641,9 +652,15 @@ export class InspectionTab extends PlanTab {
   }
 
   fail(f, cx) {
-    this.notice = { kind: "error", title: f?.title ?? "Publishing failed", message: f?.message ?? "", command: f?.command ?? null, url: f?.url ?? null };
+    this.notice = { kind: "error", title: f?.title ?? "Publishing failed", message: (f?.message ?? "") + (this.machine && f?.command ? ` Do this on ${this.machine}.` : ""), command: f?.command ?? null, url: f?.url ?? null };
     notify({ title: this.notice.title, body: this.notice.message, level: "error" });
     cx?.notify();
+  }
+
+  /** What went wrong before anything was posted. */
+  nothingSent(e = null) {
+    const detail = e ? String(e?.message ?? e) : null;
+    return failure(this.worktree.dropped ? "unreachable" : "github", { pr: this.pr, machine: this.machine, detail });
   }
 
   /** The footer's button: reads what GitHub knows, then opens the confirm. Nothing is posted here. */
@@ -657,17 +674,17 @@ export class InspectionTab extends PlanTab {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        await ensureDir(this.ghDir);
+        this.worktree.resetConnection();
         if (this.debug) await ensureDir(this.dataDir + "/fake");
-        const marker = parsePublishingMarker(await readText(this.files.publishing));
+        const marker = parsePublishingMarker(await this.worktree.read(this.files.publishing));
         this.leftover = !!marker;
-        const run = await runProgram(
-          preparePublish({ pr: this.pr, round2: this.plan.published.length > 0, marker, ghDir: this.ghDir }),
-          this.io(), { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
-        if (run.result.status !== "ready") { this.phase = null; this.fail(run.result.failure, cx); return; }
+        const run = await this.worktree.withRequests((ghDir) => runProgram(
+          preparePublish({ pr: this.pr, round2: this.plan.published.length > 0, marker, ghDir }),
+          this.io(), { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } }));
+        if (run.result.status !== "ready") { this.phase = null; this.fail(this.worktree.dropped ? this.nothingSent() : run.result.failure, cx); return; }
         this.facts = run.result.facts;
         this.knownThreads = run.result.threads ?? null;
-        const recordText = await readText(this.files.published);
+        const recordText = await this.worktree.read(this.files.published);
         this.recordDamaged = !publishedRecordIsComplete(recordText);
         const backup = await this.backUpDamagedRecord(recordText);
         this.prepared = { facts: run.result.facts, threads: run.result.threads, markerReview: run.result.markerReview, marker, backup };
@@ -675,7 +692,7 @@ export class InspectionTab extends PlanTab {
         this.openConfirm(initial);
       } catch (e) {
         this.phase = null;
-        this.fail(failure("github", { pr: this.pr, detail: String(e?.message ?? e) }), cx);
+        this.fail(this.nothingSent(e), cx);
       } finally {
         this.progress = null;
         cx.notify();
@@ -709,7 +726,14 @@ export class InspectionTab extends PlanTab {
     // What is posted must be what the person saw, compared with the files as they are now: the tab's watcher reloads a
     // moment after a write, so its memory can lag. Anything that changed (the file, the diff, the record, the draft, a popup,
     // a tick) sends them back.
-    const disk = await this.readFromDisk();
+    this.worktree.resetConnection();
+    let disk;
+    try { disk = await this.readFromDisk(); } catch (e) {
+      this.phase = null;
+      this.gate.end();
+      this.fail(this.nothingSent(e), cx);
+      return;
+    }
     const base = confirmBaseFrom(saved ? disk : { ...disk, session: null }, this.prepared, { fallbackSession: this.session });
     const text = disk.inspection;
     const { model } = confirmWith(base, choices);
@@ -733,6 +757,7 @@ export class InspectionTab extends PlanTab {
     this.progress = "Publishing…";
     cx.notify();
     const round = this.session.round;
+    let started = false;
     try {
       const io = this.io();
       // The run saves the draft itself, after the record and before the marker goes, so a crash never posts twice.
@@ -740,20 +765,29 @@ export class InspectionTab extends PlanTab {
         this.session = recordPublish(this.session, { ...outcome, hash: shortHash(text) });
         await this.saveSession();
       };
-      const run = await runProgram(
-        startPublish({ confirm: model, facts: this.prepared.facts, inspection: base.inspection, files: this.files, previous: base.record, recordDamaged: base.recordDamaged, ghDir: this.ghDir }),
-        io, { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
+      const run = await this.worktree.withRequests((ghDir) => {
+        started = true;
+        return runProgram(
+          startPublish({ confirm: model, facts: this.prepared.facts, inspection: base.inspection, files: this.files, previous: base.record, recordDamaged: base.recordDamaged, ghDir }),
+          io, { onStep: (s) => { this.progress = s.label + "…"; cx.notify(); } });
+      });
       const r = run.result;
-      if (r.status === "failed") { this.fail(r.failure, cx); return; }
+      if (r.status === "failed") {
+        const cut = this.worktree.lost || (this.worktree.dropped && r.failure?.kind === "timeout");
+        this.fail(cut ? failure("connection-lost", { pr: this.pr, machine: this.machine, url: r.failure?.url }) : r.failure, cx);
+        return;
+      }
       try { await writeText(`${this.dataDir}/snapshots/round${round}.md`, text); } catch { /* only the "since round" marks need it */ }
-      this.record = parsePublishedRecord(await readText(this.files.published)) ?? this.record;
-      this.leftover = !!parsePublishingMarker(await readText(this.files.publishing));
+      try {
+        this.record = parsePublishedRecord(await this.worktree.read(this.files.published)) ?? this.record;
+        this.leftover = !!parsePublishingMarker(await this.worktree.read(this.files.publishing));
+      } catch { /* the review is out; the next poll reads both files again */ }
       this.selectedFinding = null;
       this.focusKey = null;
       this.notice = { kind: r.toast?.kind === "warning" ? "warning" : "success", title: r.toast?.title ?? "Review published", message: r.toast?.message ?? "", url: r.url ?? null };
       notify({ title: this.notice.title, body: this.notice.message, level: r.toast?.kind === "warning" ? "warning" : "success", timeout: 5000 });
     } catch (e) {
-      this.fail(failure("github", { pr: this.pr, detail: String(e?.message ?? e) }), cx);
+      this.fail(started ? failure("github", { pr: this.pr, detail: String(e?.message ?? e) }) : this.nothingSent(e), cx);
     } finally {
       this.phase = null;
       this.progress = null;
@@ -771,6 +805,7 @@ export class InspectionTab extends PlanTab {
   discover(cx) {
     cx.spawn(async (cx) => {
       const space = spaces().find((s) => s.active);
+      const on = space?.machine ?? null;
       const folders = new Set();
       for (const p of panes()) if (p.cwd && space?.tabs.some((t) => t.id === p.tab)) folders.add(p.cwd);
       if (space?.folder) folders.add(space.folder);
@@ -778,24 +813,27 @@ export class InspectionTab extends PlanTab {
       for (const f of folders) {
         let root = f;
         try {
-          const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: f });
+          const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: f, on });
           if (top.code === 0) root = top.stdout.trim();
         } catch { /* not a repo */ }
         for (const dir of new Set([f, root])) {
           let list = "";
-          try { list = (await exec("ls", ["-1", dir + "/.architect"])).stdout ?? ""; } catch { /* no folder */ }
+          try { list = (await exec("ls", ["-1", dir + "/.architect"], { on })).stdout ?? ""; } catch { /* no folder */ }
           for (const name of list.split("\n").map((s) => s.trim())) {
             if (!/^inspect-\d+\.md$/.test(name)) continue;
             const path = dir + "/.architect/" + name;
             if (found.some((c) => c.path === path)) continue;
-            const first = ((await readText(path)) ?? "").split("\n").find((l) => l.trim()) ?? "";
+            let text = null;
+            try { text = on ? await readTextFile(path, { on }) : await readText(path); } catch { /* listed without its title */ }
+            const first = (text ?? "").split("\n").find((l) => l.trim()) ?? "";
             found.push({ path, pr: prFromPath(path), title: first.replace(/^#\s*/, "").replace(/^PR\s*#\d+\s*[:\-–—]?\s*/i, "") || null, folder: dir });
           }
         }
       }
       found.sort((a, b) => b.pr - a.pr);
       this.candidates = found;
-      if (found.length === 1) { this.usePlan(found[0].path); this.start(cx); }
+      this.candidatesOn = on;
+      if (found.length === 1) { this.usePlan(found[0].path, on); this.start(cx); }
       cx.notify();
     });
   }

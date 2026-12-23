@@ -15,6 +15,7 @@ Inspections: review a pull request as diagrams.
 - **The `architect` command** checks, renders and opens inspections, `init --inspect <pr>` writes a starter, and `--inspect <pr>` is short for `.architect/inspect-<pr>.md`. `setup` installs the `/inspect` skill next to `/architect`.
 - **Palette entry** "Architect: open inspection".
 - architect now uses the network, only through `gh`: when you press Publish, and once to read your threads when round 2 opens. The agent uses `gh` to read the PR when it writes an inspection.
+- **Inspections on another machine.** An Inspection tab in a space on an SSH machine reads the inspection there and publishes it with the `gh` on that machine. If the connection drops while publishing, the next Publish first checks what went out.
 - **Plans on another machine.** A Plan tab in a space on an SSH machine reads the plan there, and sends the review and `review.md` back there. Before, it looked for the path on your own computer and kept waiting. Diagrams are drawn on your computer, so d2 is needed there.
 - **The skills work in OpenCode, Pi and Hermes too.** `architect setup` installs them for every agent it finds, not just Claude Code, and uninstalling removes them from each. With the install prompt, any other agent puts the skills in its own skills folder.
 - **Works on Linux as well as macOS.** d2 and rsvg-convert are found however they were installed, including through mise and other version managers that only your shell knows about.
