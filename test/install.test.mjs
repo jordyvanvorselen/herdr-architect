@@ -136,7 +136,7 @@ describe("architect setup", () => {
 
 describe("the skill for each agent", () => {
   const FOLDERS = { claude: ".claude", opencode: ".config/opencode", pi: ".pi/agent", hermes: ".hermes" };
-  const skillIn = (h, folder) => h.path(join(folder, "skills/architect/SKILL.md"));
+  const skillIn = (h, folder, name = "architect") => h.path(join(folder, "skills", name, "SKILL.md"));
   const setup = (h, env = {}) => {
     const r = spawnSync(process.execPath, [join(REPO, "mods/architect/bin/architect.mjs"), "setup"], { encoding: "utf8", env: { HOME: h.dir, PATH: "/usr/bin:/bin", ...env } });
     return { code: r.status, out: r.stdout + r.stderr };
@@ -149,6 +149,7 @@ describe("the skill for each agent", () => {
       const r = h.run("install.sh");
       assert.equal(r.code, 0, r.out);
       assert.equal(readFileSync(skillIn(h, folder), "utf8"), ours);
+      assert.equal(readFileSync(skillIn(h, folder, "inspect"), "utf8"), oursInspect, "/inspect is for every agent, not just Claude Code");
       for (const other of Object.values(FOLDERS)) if (other !== folder) assert.ok(!existsSync(h.path(other)), other);
     });
   }
@@ -180,7 +181,7 @@ describe("the skill for each agent", () => {
     h.run("install.sh");
     for (const f of Object.values(FOLDERS)) assert.ok(existsSync(skillIn(h, f)), f);
     assert.equal(h.run("uninstall.sh").code, 0);
-    for (const f of Object.values(FOLDERS)) assert.ok(!existsSync(dirname(skillIn(h, f))), f);
+    for (const f of Object.values(FOLDERS)) for (const name of ["architect", "inspect"]) assert.ok(!existsSync(dirname(skillIn(h, f, name))), `${f} ${name}`);
   });
 });
 

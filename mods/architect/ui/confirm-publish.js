@@ -4,6 +4,7 @@
 // screen; the tab posts only if a fresh confirm still has it.
 import { InputState, Input } from "gpui-base";
 import { props, closeOverlay, theme, settings } from "herdr";
+import { modKey } from "./files.js";
 import { post, unstash } from "./bus.js";
 import { confirmWith } from "./publisher.js";
 import { foldText } from "../core/publish.js";
@@ -97,7 +98,7 @@ export class ConfirmPublish {
       .child(h_flex().flex_none().px(20).py(14).gap(10).items_center().border_t(1).border_color(t.border)
         .child(div().flex_1().min_w(0).text_size(12).line_height(1.4).text_color(m.outcome === "blocked" ? t.ansi1 : t.muted).child(m.note))
         .child(button(t, "cp-cancel", "Cancel", () => closeOverlay(this.p.overlay)))
-        .child(button(t, "cp-publish", m.button.label, () => this.publish(), { kind: "primary", enabled: m.button.enabled && !this.sent, iconName: m.button.enabled ? "send" : null, hint: m.button.enabled ? "⌘↵" : null })));
+        .child(button(t, "cp-publish", m.button.label, () => this.publish(), { kind: "primary", enabled: m.button.enabled && !this.sent, iconName: m.button.enabled ? "send" : null, hint: m.button.enabled ? modKey() + "↵" : null })));
   }
 
   /** The text exactly as it is posted, line by line; a long one folds to its start with one click to show the rest. */

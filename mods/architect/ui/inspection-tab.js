@@ -20,7 +20,7 @@ import { objectBadges, findingsColumn, stepFinding, viewIndexForObject, landing 
 import { preparePublish, startPublish, foldText } from "../core/publish.js";
 import { failure } from "../core/github.js";
 import { parsePublishingMarker, parsePublishedRecord, publishedRecordIsComplete } from "../core/published-record.js";
-import { DATA_ROOT, ensureDir, readText, writeText } from "./files.js";
+import { DATA_ROOT, ensureDir, readText, writeText, modKey } from "./files.js";
 import { compileView } from "./pipeline.js";
 import { stash, post } from "./bus.js";
 import { runProgram, publishFiles, confirmWith, confirmBaseFrom, stillAsConfirmed, PublishGate } from "./publisher.js";
@@ -49,7 +49,7 @@ export class InspectionTab extends PlanTab {
     this.facts = null;
     this.diffMap = null;
     this.noViewsText = "The inspection has no views yet. Each view is a \"### Kind: claim\" heading under \"## Views\" with one d2 block.";
-    this.legendHint = "Click a box to comment  ·  n p step through the column  ·  ⌘ scroll to zoom";
+    this.legendHint = `Click a box to comment  ·  n p step through the column  ·  ${modKey()}scroll to zoom`;
     super.init(view, cx, path);
   }
 
@@ -200,7 +200,7 @@ export class InspectionTab extends PlanTab {
     if (this.tools?.d2) {
       for (const v of before.views) {
         if (!v.d2BlockCount) continue;
-        const r = await compileView({ view: v, theme: themeText, classes: this.classes ?? "", rendersDir: this.rendersDir, d2: this.tools.d2 });
+        const r = await compileView({ view: v, theme: themeText, classes: this.classes ?? "", rendersDir: this.rendersDir, d2: this.tools.d2, fonts: this.tools.fonts });
         if (gen !== this.gen) return;
         if (r.ok) beforeHits[v.id] = r.hits;
       }
