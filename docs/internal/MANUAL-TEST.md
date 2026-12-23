@@ -27,3 +27,14 @@ Start a throwaway receiver in a terminal tab: `cat -v`. In that tab run `echo $H
 | 16 | Break a d2 block (delete a closing brace) and save | That view shows "This view does not compile" with d2's message and plan.md line; other views still render; footer shows 1 error, clicking it opens the checks panel |
 | 17 | Quit and reopen Herdr (or edit any mod file) | The tab reopens on the same view with the same version, draft comments and chosen options |
 | 18 | From another computer, open this machine's space and its Plan tab | The plan shows, the rail says "on <machine>", and the footer names the agent. An edit on the machine shows within about 3 s. Send review: the agent gets it and `.architect/review.md` appears on the machine. Cut the connection: the plan stays, and the rail says it can't be read |
+
+# Manual test: updates (2 minutes)
+
+Delete `~/.config/herdr-app/data/architect/updates-debug.json`, then open a plan with props `"debug":true,"simulate":"update"`.
+No agent is started and nothing is installed.
+
+| # | Do | Expect |
+|---|---|---|
+| U1 | Wait 3 s | The footer shows a filled yellow "99.0.0 available  Update" label, readable in a dark and a light theme. "What's New" opens once, in the background, with this version's notes |
+| U2 | Click the label | A toast shows the task the agent would get; the label reads "Updating…" |
+| U3 | Open the Plan tab with the same props in a space without a plan | The label sits at the bottom right |

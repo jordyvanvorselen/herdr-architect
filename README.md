@@ -155,7 +155,9 @@ Exit codes: `0` is fine, `1` means the plan has errors or the command failed, `2
 
 If you don't want plans in git, add `.architect/` to your `.gitignore`.
 
-architect has no npm dependencies and makes no network requests. Diagrams are drawn on your machine. Your review goes to your agent's terminal, and from there it is handled like anything else you type to that agent.
+architect has no npm dependencies. Diagrams are drawn on your machine. Your review goes to your agent's terminal, and from there it is handled like anything else you type to that agent.
+
+The only thing architect asks the network is whether there is a newer version: at most once a day, an open Plan tab asks GitHub for the latest architect release, without your login. Set Herdr's own updates to off to stop that.
 
 ## Good to know
 
@@ -192,7 +194,7 @@ npm test             # needs d2
 
 ## Changes
 
-See the [changelog](CHANGELOG.md).
+See the [changelog](mods/architect/CHANGELOG.md).
 
 ## License
 

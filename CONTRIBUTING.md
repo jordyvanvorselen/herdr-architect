@@ -35,7 +35,7 @@ Herdr doesn't reload a mod that is a symlink, so run `sync.sh` after each change
 - Don't add dependencies. The project has none, and that keeps installing simple.
 - If you changed the Plan tab, go through the steps in [MANUAL-TEST.md](docs/internal/MANUAL-TEST.md) that your change touches, and add a screenshot.
 - If you changed the plan format or a check, update `mods/architect/AGENTS.md` too, because agents learn the format from it.
-- Bump the version with `npm version patch --no-git-tag-version` (or `minor`, `major`) and describe the change in `CHANGELOG.md`. CI fails without a higher version, and merging to `main` releases it.
+- Bump the version with `npm version patch --no-git-tag-version` (or `minor`, `major`) and describe the change under that version in `mods/architect/CHANGELOG.md`. CI fails without a higher version, and merging to `main` releases it.
 - Start commit messages with `feat:`, `fix:`, `docs:`, `test:` or `chore:`.
 
 Contributions are released under the [MIT license](LICENSE).

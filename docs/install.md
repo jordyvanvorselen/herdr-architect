@@ -107,7 +107,9 @@ The Plan tab opens when the plan is ready. [How to review it](../README.md#use-i
 
 ## Update
 
-If an agent added the mod, ask it to update the mod from the same address and run the setup again. If you cloned the repository, run this in that folder:
+When a new version is out, the Plan tab shows a yellow label such as "0.3.0 available". Click it: an agent installs that release in a new tab, and the release notes open when it is done.
+
+To update by hand: if an agent added the mod, ask it to update the mod from the same address and run the setup again. If you cloned the repository, run this in that folder:
 
 ```sh
 git pull
