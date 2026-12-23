@@ -7,8 +7,9 @@ Your agent writes its plan as one Markdown file with D2 diagrams. This mod shows
 ## Add it
 
 1. Copy `mods/architect/` to `mods/architect/` in the Herdr home and run `herdr-app check` on it.
-2. Ask the person if you may run `node ~/.config/herdr-app/mods/architect/bin/architect.mjs setup`. It links `~/.local/bin/architect` and copies the `/architect` skill to `~/.claude/skills/architect`. It leaves another program or skill of that name alone. Without this step agents can't open plans.
-3. It needs `d2` 0.11 (`brew install d2`), Node 20 or newer, and macOS. `rsvg-convert` (`brew install librsvg`) keeps diagrams sharp when zoomed.
+2. Ask the person if you may run `node ~/.config/herdr-app/mods/architect/bin/architect.mjs setup`. It links `~/.local/bin/architect` and copies the `architect` skill to the skills folder of every agent it finds: Claude Code, OpenCode, Pi and Hermes. Run it from the agent the person uses, so that it sees that agent's own config folder. It leaves another program or skill of that name alone. Without this step agents can't open plans.
+3. Make sure the skill is where **you**, the agent doing this, load your user-level skills from: `<your skills folder>/architect/SKILL.md`. You know that folder; the setup only knows the four agents above in their usual places. If it's not there, copy `mods/architect/skill/SKILL.md` to it. Leave a different skill of that name alone. If you don't support skills, tell the person to ask you to follow `architect guide`. Then tell them where the skill is, how to call it, and to start a new session.
+4. It needs `d2` 0.11 and Node 20 or newer, installed any way you like. `rsvg-convert` (from librsvg) keeps diagrams sharp when zoomed.
 
 It reads and writes outside its own folder: the plan and the review in the project's `.architect/`, and drafts in `data/architect/`. It runs `d2`, `rsvg-convert`, `git rev-parse`, `hc send` and small file commands. It doesn't use the network. There are no keys to merge.
 
@@ -23,10 +24,10 @@ It reads and writes outside its own folder: the plan and the review in the proje
 
 ## How it behaves
 
-- Pointing at a box or an arrow outlines it in `accent`. Clicking it opens a comment popup at the pointer (380 × 248): ⌘↵ saves, Esc cancels. A commented object gets a numbered pin.
+- Pointing at a box or an arrow outlines it in `accent`. Clicking it opens a comment popup at the pointer (380 × 248): ⌘↵ or Ctrl+↵ saves, Esc cancels. A commented object gets a numbered pin.
 - Clicking a decision's option chooses it, again clears it. Clicking its question comments on it.
 - Clicking a step selects it, shows its detail and outlines the parts it touches.
-- `↓ ↑`, `j k` or `] [` change view; `= - 0`, ⌘-scroll or pinch zoom; drag pans.
+- `↓ ↑`, `j k` or `] [` change view; `= - 0`, ⌘- or Ctrl-scroll or pinch zoom; drag pans.
 - A diagram opens fitted, but never with its text under 11px: then it opens at that scale and pans, with a fade and a hint.
 - The button reads "Approve plan" until there is something to send, then "Send review · 1 decision, 1 comment". Sending writes `.architect/review.md`, keeps a snapshot and pastes the review with `hc send`.
 - If the terminal runs no agent, a dialog asks first, because a shell would run the text as commands. If it's gone, a dialog lists the agents of the space.
@@ -40,7 +41,7 @@ It reads and writes outside its own folder: the plan and the review in the proje
 - **Mod** `mods/architect/`: `main.js` picks a face by `props.kind`: the tab (none), `comment`, `pick-agent`, `confirm-approve`, `confirm-terminal`. `mod.json` has `"place": "none"` and a palette entry, "Architect: open plan".
 - **Tab props:** `plan` (absolute path), `terminal` (who gets the review), `cwd`. `architect open` runs `tab.new` with them.
 - `core/`: plain modules without imports from Herdr or Node, shared with the command: the plan parser, checks, diff, review text, hit regions from d2's SVG, zoom and pan.
-- `ui/`: the tab and dialogs. `bin/architect.mjs`: the command. `AGENTS.md`, `reference/`, `examples/`: the guide agents follow. `skill/`: the Claude Code skill.
+- `ui/`: the tab and dialogs. `bin/architect.mjs`: the command. `AGENTS.md`, `reference/`, `examples/`: the guide agents follow. `skill/`: the skill for Claude Code, OpenCode, Pi and Hermes.
 - **herdr:** `props`, `theme`, `settings`, `agents`, `terminals`, `spaces`, `panes`, `hc`, `exec`, `notify`, `openOverlay`, `closeOverlay`, `watchFolder`, `nextCommand`, `checking`, `window`, `appHome`, `home`, `readTextFile`, `writeTextFile`.
 - **Pictures:** the theme and `d2/classes.d2` go in front of the view's source, `d2` makes an SVG, `image()` shows it at once and a PNG from `rsvg-convert` replaces it.
 
@@ -50,9 +51,9 @@ It reads and writes outside its own folder: the plan and the review in the proje
 - `on_size_change` and pointer positions are window pixels. Divide by `settings().zoom`, or the diagram runs past its column when Herdr is zoomed.
 - `image()` caches by path and only loads from Herdr's home, so every render gets a new name there.
 - Never write into the mod's folder while it runs: that reloads it.
-- d2's embedded fonts are ignored by `image()` and `rsvg-convert`. Measure and draw with the same installed font (Arial).
+- d2's embedded fonts are ignored by `image()` and `rsvg-convert`. Measure and draw with the same installed font (Arial on macOS, else what `fc-match` finds).
 - An agent can save its revision before `hc send` returns. Compare versions again after the send.
-- One plan per worktree. Tested on macOS only.
+- One plan per worktree. Tested on macOS and Linux.
 
 ## Done when
 

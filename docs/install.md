@@ -4,17 +4,20 @@ This takes a few minutes. You end up with three things:
 
 - the **Plan tab**, a mod in the Herdr desktop app
 - the **`architect` command**, which your agent uses to check and open plans
-- the **`/architect` skill** for Claude Code
+- the **`architect` skill** for Claude Code, OpenCode, Pi and Hermes, whichever you have
 
 ## Before you start
 
 | You need | Check it with | Get it |
 |---|---|---|
-| macOS | | |
 | Herdr desktop app | `herdr-app --version` | [herdr.dev](https://herdr.dev) |
-| Node 20 or newer | `node --version` | `brew install node` |
-| d2 0.11 | `d2 --version` | `brew install d2` |
-| librsvg (recommended) | `rsvg-convert --version` | `brew install librsvg` |
+| Node 20 or newer | `node --version` | [nodejs.org](https://nodejs.org) or your package manager |
+| d2 0.11 | `d2 --version` | [d2lang.com](https://d2lang.com/tour/install) or your package manager |
+| librsvg (recommended) | `rsvg-convert --version` | your package manager (`librsvg`, or `librsvg2-bin` on Debian and Ubuntu) |
+
+It does not matter how the tools were installed. architect looks on the `PATH`, then (in the Plan tab) on the `PATH` of your login shell, which covers version managers such as mise, then in the usual install folders.
+
+Labels use Arial on macOS. Elsewhere fontconfig (`fc-match`) picks an installed sans-serif TrueType font, such as Liberation Sans, DejaVu Sans or Noto Sans. Without one, labels may not fit their boxes.
 
 d2 draws the diagrams. librsvg keeps them sharp when you zoom in, and lets your agent look at its own diagrams as PNG files.
 
@@ -27,10 +30,10 @@ architect was tested with Herdr 0.1.21 and d2 0.11.0.
 Ask an agent in a Herdr terminal:
 
 ```
-Add the mod at github.com/jordyvanvorselen/herdr-architect and run its setup
+Add the mod at https://github.com/jordyvanvorselen/herdr-architect, run its setup, and install its skill where you load your skills from
 ```
 
-It reads [RECIPE.md](../RECIPE.md) and the files, copies the mod to `~/.config/herdr-app/mods/architect` and checks it. The setup links the `architect` command and adds the skill. If it skipped the setup, run it yourself:
+It reads [RECIPE.md](../RECIPE.md) and the files, copies the mod to `~/.config/herdr-app/mods/architect` and checks it. The setup links the `architect` command and adds the skill for the agents it knows. The agent then makes sure the skill is in its own skills folder, wherever that is. If it skipped the setup, run it yourself:
 
 ```sh
 node ~/.config/herdr-app/mods/architect/bin/architect.mjs setup
@@ -46,18 +49,27 @@ cd herdr-architect
 
 The script:
 
-1. stops with a message if Node or Herdr is missing
+1. stops with a message if Node, Herdr or `rsync` is missing
 2. copies the mod to `~/.config/herdr-app/mods/architect`, replacing an older copy
 3. asks Herdr to check that the mod loads
 4. links the command to `~/.local/bin/architect`
-5. copies the skill to `~/.claude/skills/architect`, if you use Claude Code
+5. copies the skill to each agent you have (see the table below)
 6. tells you if d2 or librsvg is missing, or if `~/.local/bin` is not on your `PATH`
 
 If you already have a different skill or command called `architect`, the script leaves it alone and says so.
 
-Keep the cloned folder: you need it to update. If you moved Herdr's home with `HERDR_APP_HOME`, the script uses that folder. The same goes for `CLAUDE_CONFIG_DIR` and Claude Code.
+Keep the cloned folder: you need it to update. If you moved Herdr's home with `HERDR_APP_HOME`, the script uses that folder.
 
-Start a new Claude Code session afterwards, so it finds the skill.
+| Agent | The skill goes to | Moved with | Use it with |
+|---|---|---|---|
+| Claude Code | `~/.claude/skills/architect` | `CLAUDE_CONFIG_DIR` | `/architect` |
+| OpenCode | `~/.config/opencode/skills/architect` | `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME` | `@architect` |
+| Pi | `~/.pi/agent/skills/architect` | `PI_CODING_AGENT_DIR` | `/skill:architect` |
+| Hermes | `~/.hermes/skills/architect` | `HERMES_HOME` | `/architect` |
+
+An agent counts as present when its config folder exists. If you add one later, run `architect setup` again. Each Hermes profile has its own skills: run `architect setup` from inside the profile. Setup replaces an older copy of this skill, including changes you made to it; put your own rules in `~/.config/herdr-app/data/architect/AGENTS.local.md` instead.
+
+Start a new agent session afterwards, so it finds the skill.
 
 ### Another agent
 
@@ -85,7 +97,7 @@ This plan is only for looking around. A review goes to the terminal that ran `ar
 
 ## 3. Make your first plan
 
-Go to a project in a Herdr terminal, start Claude Code and ask:
+Go to a project in a Herdr terminal, start your agent and ask (`@architect` in OpenCode, `/skill:architect` in Pi):
 
 ```
 /architect <what you want to build or fix>
@@ -128,11 +140,11 @@ export PATH="$HOME/.local/bin:$PATH"
 **The install says "herdr-app is not on your PATH"**
 The script needs Herdr's command line tool to check the mod. Make sure `herdr-app --version` works, then run `./scripts/install.sh` again.
 
-**Claude Code doesn't know `/architect`**
-Check that `~/.claude/skills/architect/SKILL.md` exists, then start a new session. If it's missing, run `./scripts/install.sh` again and read its notes.
+**Your agent doesn't know the `architect` skill**
+Run `architect setup` from that agent and read its notes: it prints where the skill went. Then start a new session.
 
-**The Plan tab says "d2 is not installed"**
-Run `brew install d2` and reopen the tab.
+**The Plan tab says "d2 was not found"**
+Install d2, check that `d2 --version` works in a new terminal, and reopen the tab.
 
 **The Plan tab says "No plan open"**
 There is no `.architect/plan.md` in the folders of this space. Run `architect open` in the project that has the plan.

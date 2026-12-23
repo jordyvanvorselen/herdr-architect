@@ -1,28 +1,39 @@
 // Runs d2 and rsvg-convert for the Plan tab. Everything that is not a process spawn or file IO lives in core/.
 import { exec } from "herdr";
 import { assembleD2Input, d2Args, parseD2Output, postProcessSvg, rsvgArgs, shortHash } from "../core/render.js";
+import { locateFonts, locateTools, runSearch } from "../core/tools.js";
 import { parseHits } from "../core/hits.js";
 import { readText, writeText, exists, appRelative } from "./files.js";
 
-const CANDIDATES = {
-  d2: ["d2", "/opt/homebrew/bin/d2", "/usr/local/bin/d2"],
-  rsvg: ["rsvg-convert", "/opt/homebrew/bin/rsvg-convert", "/usr/local/bin/rsvg-convert"],
-};
+const run = ({ command, args, timeout }) => exec(command, args, { timeout });
 
-async function findTool(names) {
-  for (const name of names) {
-    try {
-      const r = await exec(name, ["--version"], { timeout: 10000 });
-      if (r.code === 0) return name;
-    } catch { /* not installed under this name */ }
-  }
-  return null;
+const memory = {};
+let probed = null; // one probe per source version, shared by copies
+
+/** What this machine draws with: {d2: path|null, rsvg: path|null, fonts: font set|null}. */
+export async function probeTools() {
+  const tools = await (probed ??= probe());
+  // Look again on the next open, so installing a missing tool and reopening the tab is enough.
+  if (!tools.d2 || !tools.rsvg) probed = null;
+  return tools;
 }
 
-/** Which renderers are installed: {d2: command|null, rsvg: command|null}. */
-export async function probeTools() {
-  const [d2, rsvg] = await Promise.all([findTool(CANDIDATES.d2), findTool(CANDIDATES.rsvg)]);
-  return { d2, rsvg };
+async function probe() {
+  const { d2, rsvg, fcMatch } = await runSearch(locateTools({ loginShell: true, memory }), run);
+  return { d2, rsvg, fonts: d2 ? await runSearch(locateFonts({ fcMatch }), run) : null };
+}
+
+/** Runs d2. When it is gone, as after a version manager's upgrade, finds the new one and tries once more. */
+async function runD2(d2, args) {
+  const options = { timeout: 60000 };
+  try {
+    return await exec(d2, args, options);
+  } catch (e) {
+    if ((await probed)?.d2 === d2) probed = null;
+    const now = (await probeTools()).d2;
+    if (!now || now === d2) throw e;
+    return await exec(now, args, options);
+  }
 }
 
 /** Whether agents can run `architect`: false after an install that only copied the mod folder. */
@@ -32,18 +43,18 @@ export async function hasCommand() {
   } catch { return true; }
 }
 
-/** Where a view's renders go: one content-hashed name per input, because image() caches by path (SPIKE.md 4). */
-function baseFor(rendersDir, inputText) {
-  return rendersDir + "/" + shortHash(inputText);
+/** Where a view's renders go: one content-hashed name per input and font set, because image() caches by path (SPIKE.md 4). */
+function baseFor(rendersDir, inputText, fonts) {
+  return rendersDir + "/" + shortHash(inputText, JSON.stringify(fonts));
 }
 
 /**
  * Compiles one view with d2, or reuses the earlier render of the same input.
  * Returns {ok, hash, diagnostics, svgPath (app-relative), hits} or {ok: false, diagnostics} when d2 failed.
  */
-export async function compileView({ view, theme, classes, rendersDir, d2 }) {
+export async function compileView({ view, theme, classes, rendersDir, d2, fonts }) {
   const input = assembleD2Input({ theme, classes, source: view.source });
-  const base = baseFor(rendersDir, input.text);
+  const base = baseFor(rendersDir, input.text, fonts);
   const hash = base.slice(base.lastIndexOf("/") + 1);
   const where = { sourceStartLine: input.sourceStartLine, planLine: view.sourceLine };
   let meta = null;
@@ -54,13 +65,13 @@ export async function compileView({ view, theme, classes, rendersDir, d2 }) {
     await writeText(base + ".d2", input.text);
     let run;
     try {
-      run = await exec(d2, d2Args({ input: base + ".d2", output: "-" }), { timeout: 60000 });
+      run = await runD2(d2, d2Args({ input: base + ".d2", output: "-", fonts }));
     } catch (e) {
       return { ok: false, hash, diagnostics: [{ severity: "error", line: null, planLine: null, message: "d2 could not run: " + String(e?.message ?? e) }] };
     }
     meta = { ok: run.code === 0, stderr: run.stderr ?? "", code: run.code };
     if (meta.ok) {
-      svg = postProcessSvg(run.stdout);
+      svg = postProcessSvg(run.stdout, { fonts });
       await writeText(base + ".svg", svg);
     }
     await writeText(base + ".json", JSON.stringify(meta));
@@ -97,6 +108,7 @@ export async function rasterise({ compiled, scale, rsvg }) {
     const run = await exec(rsvg, rsvgArgs({ input: flat, output: png, scale }), { timeout: 120000 });
     return run.code === 0 ? appRelative(png) : null;
   } catch {
+    probed = null; // it may have moved: the next open looks again, and until then the SVG is shown
     return null;
   }
 }

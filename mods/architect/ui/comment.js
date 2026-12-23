@@ -2,6 +2,7 @@
 import { TextareaState, Textarea } from "gpui-base";
 import { props, closeOverlay, theme } from "herdr";
 import { post } from "./bus.js";
+import { modKey } from "./files.js";
 import { div, h_flex, v_flex, button, icon } from "./style.js";
 
 export class CommentPopup {
@@ -56,7 +57,7 @@ export class CommentPopup {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(Textarea.new(this.area).size_full().text_size(13).text_color(t.foreground)))
       .child(h_flex().gap(8).items_center()
-        .child(div().text_size(11).text_color(t.dim).child("⌘↵ to save"))
+        .child(div().text_size(11).text_color(t.dim).child(modKey() + "↵ to save"))
         .child(div().flex_1())
         .when(!!p.editing, (el) => el.child(button(t, "c-delete", "Delete", () => this.remove(), { kind: "ghost", size: "sm" })))
         .child(button(t, "c-cancel", "Cancel", () => this.cancel(), { size: "sm" }))

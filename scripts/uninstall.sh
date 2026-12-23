@@ -5,7 +5,6 @@ herdr_home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 dst="$herdr_home/mods/architect"
 data="$herdr_home/data/architect"
 link="$HOME/.local/bin/architect"
-skill="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/architect"
 
 purge=no
 case "${1:-}" in
@@ -21,13 +20,22 @@ case "$(readlink "$link" 2>/dev/null || true)" in
     ;;
 esac
 
-if [ -L "$skill" ]; then
-  echo "note: $skill is a link, left as it is"
-elif grep -qs "architect guide" "$skill/SKILL.md"; then
-  rm "$skill/SKILL.md"
-  rmdir "$skill" 2>/dev/null || echo "note: $skill holds other files, left as it is"
-  echo "removed the /architect skill"
-fi
+# The same folders as harnesses() in bin/architect.mjs.
+for agent in \
+  "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
+  "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" \
+  "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" \
+  "${HERMES_HOME:-$HOME/.hermes}"
+do
+  skill="$agent/skills/architect"
+  if [ -L "$skill" ]; then
+    echo "note: $skill is a link, left as it is"
+  elif grep -qs "architect guide" "$skill/SKILL.md"; then
+    rm "$skill/SKILL.md"
+    rmdir "$skill" 2>/dev/null || echo "note: $skill holds other files, left as it is"
+    echo "removed the skill from $skill"
+  fi
+done
 
 if [ -d "$dst" ]; then
   rm -r "$dst"

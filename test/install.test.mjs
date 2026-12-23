@@ -18,11 +18,18 @@ function home(t, { claude = true, herdr = true } = {}) {
     writeFileSync(join(dir, "tools/herdr-app"), "#!/bin/sh\nexit 0\n");
     chmodSync(join(dir, "tools/herdr-app"), 0o755);
   }
+  else {
+    for (const tool of ["dirname", "rsync"]) {
+      writeFileSync(join(dir, "tools", tool), `#!/bin/sh\nPATH=/usr/bin:/bin exec ${tool} "$@"\n`);
+      chmodSync(join(dir, "tools", tool), 0o755);
+    }
+  }
   if (claude) mkdirSync(join(dir, ".claude"));
   const run = (script, ...args) => {
     const r = spawnSync("/bin/sh", [join(REPO, "scripts", script), ...args], {
       encoding: "utf8",
-      env: { HOME: dir, PATH: join(dir, "tools") + ":/usr/bin:/bin" },
+      // Without Herdr, PATH holds only the stand-ins: a real herdr-app may be in /usr/bin.
+      env: { HOME: dir, PATH: join(dir, "tools") + (herdr ? ":/usr/bin:/bin" : "") },
     });
     return { code: r.status, out: r.stdout + r.stderr };
   };
@@ -109,6 +116,56 @@ describe("architect setup", () => {
     const r = h.run("install.sh");
     assert.equal(r.code, 0, r.out);
     assert.ok(lstatSync(h.link).isSymbolicLink());
+  });
+});
+
+describe("the skill for each agent", () => {
+  const FOLDERS = { claude: ".claude", opencode: ".config/opencode", pi: ".pi/agent", hermes: ".hermes" };
+  const skillIn = (h, folder) => h.path(join(folder, "skills/architect/SKILL.md"));
+  const setup = (h, env = {}) => {
+    const r = spawnSync(process.execPath, [join(REPO, "mods/architect/bin/architect.mjs"), "setup"], { encoding: "utf8", env: { HOME: h.dir, PATH: "/usr/bin:/bin", ...env } });
+    return { code: r.status, out: r.stdout + r.stderr };
+  };
+
+  for (const [name, folder] of Object.entries(FOLDERS)) {
+    test(`${name} alone gets it, and no folder is made for the others`, (t) => {
+      const h = home(t, { claude: false });
+      mkdirSync(h.path(folder), { recursive: true });
+      const r = h.run("install.sh");
+      assert.equal(r.code, 0, r.out);
+      assert.equal(readFileSync(skillIn(h, folder), "utf8"), ours);
+      for (const other of Object.values(FOLDERS)) if (other !== folder) assert.ok(!existsSync(h.path(other)), other);
+    });
+  }
+
+  test("a moved config folder is used instead of the default one", (t) => {
+    const h = home(t, { claude: false });
+    for (const f of ["c", "x/opencode", "p", "h", ...Object.values(FOLDERS)]) mkdirSync(h.path(f), { recursive: true });
+    setup(h, { CLAUDE_CONFIG_DIR: h.path("c"), XDG_CONFIG_HOME: h.path("x"), PI_CODING_AGENT_DIR: h.path("p"), HERMES_HOME: h.path("h") });
+    for (const f of ["c", "x/opencode", "p", "h"]) assert.ok(existsSync(skillIn(h, f)), f);
+    for (const f of Object.values(FOLDERS)) assert.ok(!existsSync(skillIn(h, f)), f);
+    mkdirSync(h.path("o"));
+    setup(h, { OPENCODE_CONFIG_DIR: h.path("o"), XDG_CONFIG_HOME: h.path("x") });
+    assert.ok(existsSync(skillIn(h, "o")));
+  });
+
+  test("a folder that cannot take the skill does not keep the other agents from getting it", (t) => {
+    const h = home(t);
+    mkdirSync(h.path(".hermes"));
+    writeFileSync(h.path(".claude/skills"), "a file, not a folder");
+    const r = setup(h);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /the skill for Claude Code was not installed/);
+    assert.ok(existsSync(skillIn(h, ".hermes")));
+  });
+
+  test("uninstalling removes it from every agent", (t) => {
+    const h = home(t);
+    for (const f of Object.values(FOLDERS)) mkdirSync(h.path(f), { recursive: true });
+    h.run("install.sh");
+    for (const f of Object.values(FOLDERS)) assert.ok(existsSync(skillIn(h, f)), f);
+    assert.equal(h.run("uninstall.sh").code, 0);
+    for (const f of Object.values(FOLDERS)) assert.ok(!existsSync(dirname(skillIn(h, f))), f);
   });
 });
 

@@ -117,4 +117,6 @@ test("the plan key is a short stable hash of the plan path", () => {
   assert.match(planKey("/a/b/.architect/plan.md"), /^[0-9a-f]{8}$/);
   assert.equal(planKey("/a/plan.md"), planKey("/a/plan.md"));
   assert.notEqual(planKey("/a/plan.md"), planKey("/b/plan.md"));
+  assert.notEqual(planKey("/a/plan.md", "work"), planKey("/a/plan.md"), "the same path on another machine is another plan");
+  assert.equal(planKey("/a/plan.md", null), planKey("/a/plan.md"));
 });

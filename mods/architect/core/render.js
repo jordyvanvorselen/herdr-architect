@@ -4,17 +4,6 @@ export const KIND_CLASSES = Object.freeze(["service", "store", "queue", "person"
 export const STATUS_CLASSES = Object.freeze(["new", "changed", "removed"]);
 export const KNOWN_CLASSES = Object.freeze([...KIND_CLASSES, ...STATUS_CLASSES]);
 
-const SUPPLEMENTAL = "/System/Library/Fonts/Supplemental/";
-/** SPIKE.md B: d2 must measure with the same static TTF the SVG is later drawn with. */
-export const ARIAL_FONTS = Object.freeze({
-  family: "Arial",
-  regular: SUPPLEMENTAL + "Arial.ttf",
-  bold: SUPPLEMENTAL + "Arial Bold.ttf",
-  italic: SUPPLEMENTAL + "Arial Italic.ttf",
-  semibold: SUPPLEMENTAL + "Arial Bold.ttf",
-  mono: SUPPLEMENTAL + "Courier New.ttf",
-});
-
 function lineCount(text) {
   return text.length === 0 ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 }
@@ -31,9 +20,9 @@ export function assembleD2Input({ theme, classes, source }) {
 
 /**
  * The d2 argument list. `input`/`output` may be "-" for stdin/stdout.
- * Pass `fonts: null` where the Arial TTFs are missing; postProcessSvg must then get the same `fonts: null`.
+ * `fonts` is a set from core/tools.js, or null for d2's own; postProcessSvg must get the same one.
  */
-export function d2Args({ input, output, fonts = ARIAL_FONTS, layout = null, sketch = false }) {
+export function d2Args({ input, output, fonts = null, layout = null, sketch = false }) {
   const args = ["--omit-version"];
   if (fonts) {
     args.push("--font-regular", fonts.regular, "--font-bold", fonts.bold, "--font-italic", fonts.italic, "--font-semibold", fonts.semibold);
@@ -51,7 +40,7 @@ export function d2Args({ input, output, fonts = ARIAL_FONTS, layout = null, sket
  * draw with the font d2 measured with. `stripMasks` removes d2's label masks, which cost rsvg-convert
  * 90% of its time on large boards (SPIKE.md F) while the label wash keeps labels readable.
  */
-export function postProcessSvg(svg, { fonts = ARIAL_FONTS, stripMasks = false } = {}) {
+export function postProcessSvg(svg, { fonts = null, stripMasks = false } = {}) {
   let out = svg;
   if (fonts) {
     const fam = `font-family:"${fonts.family}"`;
@@ -61,7 +50,7 @@ export function postProcessSvg(svg, { fonts = ARIAL_FONTS, stripMasks = false } 
       .replace(/font-family:d2-\d+-font-bold/g, fam + ";font-weight:bold")
       .replace(/font-family:d2-\d+-font-semibold/g, fam + ";font-weight:600")
       .replace(/font-family:d2-\d+-font-italic/g, fam + ";font-style:italic")
-      .replace(/font-family:d2-\d+-font-mono(-bold|-semibold|-italic)?/g, 'font-family:"Courier New"');
+      .replace(/font-family:d2-\d+-font-mono(-bold|-semibold|-italic)?/g, `font-family:"${fonts.monoFamily ?? "monospace"}"`);
   }
   if (stripMasks) {
     out = out

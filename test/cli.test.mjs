@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, MOD, FIXTURES } from "./helpers.mjs";
+import { ROOT, MOD, FIXTURES, locate } from "./helpers.mjs";
 import { parseArgs } from "../mods/architect/bin/architect.mjs";
 
 const CLI = join(MOD, "bin/architect.mjs");
 const OUT = join(ROOT, "out/test-cli");
 const SAMPLE = join(FIXTURES, "csv-export/plan.md");
-const hasD2 = spawnSync("d2", ["--version"]).status === 0 || existsSync("/opt/homebrew/bin/d2");
+const installed = locate();
+const hasD2 = Boolean(installed.d2);
 const PNG_MAGIC = "89504e470d0a1a0a";
 
 function architect(args, { cwd = ROOT, env = {} } = {}) {
@@ -65,7 +66,7 @@ describe("check", { skip: !hasD2 && "d2 is not installed" }, () => {
   test("without d2 the check stops with an install hint instead of a stack trace", () => {
     const r = architect(["check", SAMPLE], { env: { ARCHITECT_D2: "/nonexistent/d2", PATH: "/nonexistent" } });
     assert.equal(r.code, 2);
-    assert.equal(r.stderr, "d2 is not installed. Install it (brew install d2) and run the command again.\n");
+    assert.equal(r.stderr, "d2 was not found on your PATH. Install it (https://d2lang.com/tour/install) and run the command again.\n");
   });
 });
 
@@ -84,9 +85,9 @@ describe("render", { skip: !hasD2 && "d2 is not installed" }, () => {
 
   test("without rsvg-convert it degrades to SVG only and says how to get PNGs", () => {
     const dir = join(OUT, "render-svg-only");
-    const r = architect(["render", SAMPLE, "--out", dir], { env: { ARCHITECT_RSVG: "/nonexistent/rsvg-convert", PATH: "/opt/homebrew/bin:/usr/bin:/bin".split(":").filter((p) => !existsSync(join(p, "rsvg-convert"))).join(":") || "/nonexistent" } });
+    const r = architect(["render", SAMPLE, "--out", dir], { env: { ARCHITECT_D2: installed.d2, ARCHITECT_RSVG: "/nonexistent/rsvg-convert" } });
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stderr, /rsvg-convert is not installed: writing SVG only/);
+    assert.match(r.stderr, /rsvg-convert was not found on your PATH: writing SVG only/);
     assert.ok(existsSync(join(dir, "V1.svg")));
     assert.ok(!existsSync(join(dir, "V1.png")));
   });

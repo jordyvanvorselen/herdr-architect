@@ -1,10 +1,17 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { run } from "../mods/architect/bin/architect.mjs";
+import { locateTools, runSearchSync } from "../mods/architect/core/tools.js";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const MOD = join(ROOT, "mods/architect");
 export const FIXTURES = join(ROOT, "test/fixtures");
+
+export { run };
+
+/** The tools installed on this machine. */
+export const locate = () => runSearchSync(locateTools(), (r) => run(r));
 
 export function fixture(path) {
   return readFileSync(join(FIXTURES, path), "utf8");

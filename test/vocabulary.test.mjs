@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assembleD2Input, d2Args } from "../mods/architect/core/render.js";
 import { themeFileText, themeRoles } from "../mods/architect/core/theme.js";
-import { MOD } from "./helpers.mjs";
+import { MOD, locate } from "./helpers.mjs";
 
-const d2 = ["/opt/homebrew/bin/d2", "/usr/local/bin/d2"].find((p) => existsSync(p));
+const { d2 } = locate();
 
 function compile(source) {
   const input = assembleD2Input({ theme: themeFileText(), classes: readFileSync(join(MOD, "d2/classes.d2"), "utf8"), source });

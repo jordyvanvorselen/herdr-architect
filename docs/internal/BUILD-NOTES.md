@@ -48,7 +48,7 @@ sample plan, compiled with the generated dark theme and `classes.d2` through `d2
 - **sync.sh** skips `herdr-app check` while there is no `main.js`, and excludes the `jsconfig.json`/`gpui-kit.d.ts` files that
   check writes. I ran it once (no `main.js` existed in `~/.config/herdr-app/mods/architect`); `herdr-app status` showed no
   errors afterwards. I did not run install.sh (it links `~/.local/bin/architect`).
-- Environment overrides for tools: `ARCHITECT_D2`, `ARCHITECT_RSVG`, `ARCHITECT_HERDR_APP` (a path that does not exist counts
+- Environment overrides for tools: `ARCHITECT_D2`, `ARCHITECT_RSVG`, `ARCHITECT_FC_MATCH`, `ARCHITECT_HERDR_APP` (a path that does not exist counts
   as not installed).
 
 ## Not fixed in the renders

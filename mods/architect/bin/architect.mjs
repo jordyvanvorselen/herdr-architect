@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { parsePlan } from "../core/plan.js";
 import { lintPlan, formatIssues, lintSummary, hasErrors } from "../core/lint.js";
 import { themeFileText } from "../core/theme.js";
-import { ARIAL_FONTS, assembleD2Input, d2Args, parseD2Output, postProcessSvg, rsvgArgs } from "../core/render.js";
+import { assembleD2Input, d2Args, parseD2Output, postProcessSvg, rsvgArgs } from "../core/render.js";
+import { INSTALL_URLS, locateFonts, locateTools, runSearchSync } from "../core/tools.js";
 import { parseHits } from "../core/hits.js";
 import { openTabArgs } from "../core/open.js";
 import { skeletonPlan } from "../core/skeleton.js";
@@ -24,7 +25,7 @@ Commands:
   open [plan]               open the plan in Herdr's Plan tab [--dry-run]
   init [plan]               write a skeleton plan [--force]
   guide                     print the path of the authoring guide (AGENTS.md)
-  setup                     link ~/.local/bin/architect and install the Claude Code skill
+  setup                     link ~/.local/bin/architect and install the skill for your agents
 
 The plan defaults to ./${DEFAULT_PLAN}.`;
 
@@ -43,22 +44,33 @@ export function parseArgs(argv) {
 
 class UsageError extends Error {}
 
-function findTool(envName, name, fallbacks) {
+/** Runs a search's request; answers in the shape of Herdr's exec, which the searches expect. */
+export function run({ command, args, timeout }, env = process.env) {
+  const { status, stdout } = spawnSync(command, args, { encoding: "utf8", timeout, env, stdio: ["ignore", "pipe", "ignore"] });
+  return { code: status, stdout };
+}
+
+let located = null;
+function findTool(envName, key) {
   if (process.env[envName]) return existsSync(process.env[envName]) ? process.env[envName] : null;
-  for (const dir of (process.env.PATH ?? "").split(":").filter(Boolean)) if (existsSync(join(dir, name))) return join(dir, name);
-  return fallbacks.find((p) => existsSync(p)) ?? null;
+  return (located ??= runSearchSync(locateTools(), run))[key];
+}
+
+function findHerdrApp() {
+  if (process.env.ARCHITECT_HERDR_APP) return existsSync(process.env.ARCHITECT_HERDR_APP) ? process.env.ARCHITECT_HERDR_APP : null;
+  const dirs = [...(process.env.PATH ?? "").split(":").filter(Boolean), join(process.env.HOME ?? "", ".local/bin")];
+  return dirs.map((dir) => join(dir, "herdr-app")).find((p) => existsSync(p)) ?? null;
 }
 
 const tools = {
-  d2: () => findTool("ARCHITECT_D2", "d2", ["/opt/homebrew/bin/d2", "/usr/local/bin/d2"]),
-  rsvg: () => findTool("ARCHITECT_RSVG", "rsvg-convert", ["/opt/homebrew/bin/rsvg-convert", "/usr/local/bin/rsvg-convert"]),
-  herdrApp: () => findTool("ARCHITECT_HERDR_APP", "herdr-app", [join(process.env.HOME ?? "", ".local/bin/herdr-app")]),
+  d2: () => findTool("ARCHITECT_D2", "d2"),
+  rsvg: () => findTool("ARCHITECT_RSVG", "rsvg"),
+  fcMatch: () => findTool("ARCHITECT_FC_MATCH", "fcMatch"),
+  herdrApp: findHerdrApp,
 };
 
 function availableFonts() {
-  return [ARIAL_FONTS.regular, ARIAL_FONTS.bold, ARIAL_FONTS.italic, ARIAL_FONTS.semibold].every((p) => existsSync(p))
-    ? { ...ARIAL_FONTS, mono: existsSync(ARIAL_FONTS.mono) ? ARIAL_FONTS.mono : null }
-    : null;
+  return runSearchSync(locateFonts({ fcMatch: tools.fcMatch() }), run);
 }
 
 function readPlan(planPath) {
@@ -90,7 +102,7 @@ export function compileViews(plan, { d2, dark = true, fonts = availableFonts() }
 
 function requireD2() {
   const d2 = tools.d2();
-  if (!d2) throw new UsageError("d2 is not installed. Install it (brew install d2) and run the command again.");
+  if (!d2) throw new UsageError(`d2 was not found on your PATH. Install it (${INSTALL_URLS.d2}) and run the command again.`);
   return d2;
 }
 
@@ -116,7 +128,7 @@ function render(planPath, opts, out) {
   const rsvg = tools.rsvg();
   const scale = Number(opts.scale ?? 2);
   let failed = 0;
-  if (!rsvg) out.err("rsvg-convert is not installed: writing SVG only. Install librsvg for PNGs.");
+  if (!rsvg) out.err("rsvg-convert was not found on your PATH: writing SVG only. Install librsvg for PNGs.");
   for (const view of plan.views) {
     const svg = svgs[view.id];
     if (!svg) {
@@ -170,6 +182,29 @@ function statOrNull(path) {
   try { return lstatSync(path); } catch { return null; }
 }
 
+/** The agents that load skills, each with its own config folder. scripts/uninstall.sh has the same list. */
+export function harnesses(env, home) {
+  return [
+    { name: "Claude Code", dir: env.CLAUDE_CONFIG_DIR || join(home, ".claude"), use: "/architect" },
+    { name: "OpenCode", dir: env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode"), use: "@architect" },
+    { name: "Pi", dir: env.PI_CODING_AGENT_DIR || join(home, ".pi/agent"), use: "/skill:architect" },
+    { name: "Hermes", dir: env.HERMES_HOME || join(home, ".hermes"), use: "/architect" },
+  ];
+}
+
+/** Copies the skill to one agent's folder, unless what is there is not ours. */
+function installSkill({ name, dir, use }, out) {
+  const skillDir = join(dir, "skills/architect"), skill = join(skillDir, "SKILL.md");
+  const there = statOrNull(skillDir);
+  if (there?.isSymbolicLink()) out.log(`note: ${skillDir} is a link, left as it is`);
+  else if (there && !(existsSync(skill) && readFileSync(skill, "utf8").includes("architect guide"))) out.log(`note: ${skillDir} is another skill, left as it is`);
+  else {
+    mkdirSync(skillDir, { recursive: true });
+    copyFileSync(join(MOD_DIR, "skill/SKILL.md"), skill);
+    out.log(`installed the skill for ${name} in ${skillDir} (${use} in a new session)`);
+  }
+}
+
 /** Finishes an install of which only the mod folder was copied. Leaves files of the same name alone when they are not ours. */
 function setup(_planPath, _opts, out) {
   const home = process.env.HOME;
@@ -187,20 +222,15 @@ function setup(_planPath, _opts, out) {
     out.log(`linked ${link} -> ${bin}`);
   }
 
-  const claude = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude");
-  const skillDir = join(claude, "skills/architect"), skill = join(skillDir, "SKILL.md");
-  const there = statOrNull(skillDir);
-  if (!existsSync(claude)) out.log(`note: no Claude Code folder at ${claude}, so the /architect skill was not installed`);
-  else if (there?.isSymbolicLink()) out.log(`note: ${skillDir} is a link, left as it is`);
-  else if (there && !(existsSync(skill) && readFileSync(skill, "utf8").includes("architect guide"))) out.log(`note: ${skillDir} is another skill, left as it is`);
-  else {
-    mkdirSync(skillDir, { recursive: true });
-    copyFileSync(join(MOD_DIR, "skill/SKILL.md"), skill);
-    out.log(`installed the /architect skill in ${skillDir}`);
+  const present = harnesses(process.env, home).filter(({ dir }) => existsSync(dir));
+  for (const harness of present) {
+    // One agent's read-only folder must not keep the others from getting the skill.
+    try { installSkill(harness, out); } catch (e) { out.log(`note: the skill for ${harness.name} was not installed: ${e.message}`); }
   }
+  if (!present.length) out.log("note: no Claude Code, OpenCode, Pi or Hermes folder found, so no skill was installed. Any agent can follow: architect guide");
 
-  if (!tools.d2()) out.log("note: d2 is not installed; diagrams need it (brew install d2)");
-  if (!tools.rsvg()) out.log("note: rsvg-convert is not installed; PNG output and sharp zoom need it (brew install librsvg)");
+  if (!tools.d2()) out.log(`note: d2 was not found on your PATH; diagrams need it (${INSTALL_URLS.d2})`);
+  if (!tools.rsvg()) out.log("note: rsvg-convert was not found on your PATH; PNG output and sharp zoom need it (part of librsvg)");
   if (!(process.env.PATH ?? "").split(":").includes(binDir)) out.log(`note: ${binDir} is not on your PATH, so the architect command will not be found`);
   return 0;
 }

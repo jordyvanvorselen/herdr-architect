@@ -1,7 +1,7 @@
 // The Plan tab: loads .architect/plan.md, renders its views, and keeps the review session.
 import {
   props, theme, settings, agents, terminals, spaces, panes, hc, exec, notify, openOverlay, watchFolder,
-  nextCommand, checking, window as appWindow,
+  nextCommand, checking, readTextFile, window as appWindow,
 } from "herdr";
 import { parsePlan, planKey } from "../core/plan.js";
 import { lintPlan } from "../core/lint.js";
@@ -15,13 +15,13 @@ import {
   liveTarget, planPathForAgent, sendBlocker,
 } from "../core/session.js";
 import { zoomAt } from "../core/viewport.js";
+import { addressOn, locateMachine } from "../core/machine.js";
+import { MOD_NAME } from "../core/open.js";
 import { ScrollHandle } from "gpui-base";
-import { DATA_ROOT, MOD_DIR, ensureDir, readText, writeText, exists, dirname } from "./files.js";
+import { DATA_ROOT, MOD_DIR, ensureDir, readText, writeText, writeOutside, exists, dirname } from "./files.js";
 import { probeTools, hasCommand, compileView, rasterise, pngScale, pruneRenders } from "./pipeline.js";
 import { subscribe } from "./bus.js";
 import { renderTab } from "./layout.js";
-
-let toolsOnce = null; // one probe per source version, shared by copies
 
 export class PlanTab {
   init(view, cx) {
@@ -30,6 +30,8 @@ export class PlanTab {
     this.debug = p.debug === true;
     this.terminal = p.terminal || null;
     this.cwd = p.cwd || null;
+    this.machine = null; // where the plan and its agent are; null: this computer
+    this.readError = null;
     this.status = "init";
     this.compiled = {};
     this.png = {};
@@ -47,7 +49,7 @@ export class PlanTab {
     if (p.plan) this.usePlan(p.plan);
     else this.status = "noplan";
     if (checking()) return;
-    if (this.planPath) this.start(cx);
+    if (this.planPath) this.locate(cx);
     else this.discover(cx);
     cx.spawn(async (cx) => {
       for (;;) {
@@ -58,11 +60,12 @@ export class PlanTab {
     });
   }
 
-  usePlan(path) {
+  usePlan(path, machine = null) {
     this.planPath = path;
+    this.machine = machine;
     this.planDir = dirname(path);
     if (!this.cwd) this.cwd = dirname(this.planDir);
-    this.key = planKey(path);
+    this.key = planKey(path, machine);
     this.dataDir = DATA_ROOT() + "/" + this.key;
     this.rendersDir = this.dataDir + "/renders";
     this.restoreUi();
@@ -81,6 +84,20 @@ export class PlanTab {
 
   // ---------- startup, watching, loading ----------
 
+  /** Finds the plan's machine before anything is read: the same path can hold another plan here. */
+  locate(cx) {
+    cx.spawn(async (cx) => {
+      const look = () => locateMachine({ mod: MOD_NAME, terminal: this.terminal, cwd: this.cwd, spaces: spaces(), panes: panes(), terminals: terminals() });
+      let found = look();
+      // Just after Herdr starts, another machine's terminals can still be on their way.
+      for (let i = 0; i < 12 && !found.sure; i++) { await cx.sleep(250); found = look(); }
+      this.usePlan(this.planPath, found.machine);
+      this.terminal = addressOn(found.machine, this.terminal);
+      this.start(cx);
+      cx.notify();
+    });
+  }
+
   start(cx) {
     this.status = "loading";
     this.inbox = subscribe(this.key);
@@ -96,8 +113,7 @@ export class PlanTab {
       await ensureDir(this.dataDir + "/snapshots");
       this.session = parseSession(await readText(this.dataDir + "/state.json"));
       this.classes = await readText(MOD_DIR() + "/d2/classes.d2");
-      toolsOnce ??= probeTools();
-      this.tools = await toolsOnce;
+      this.tools = await probeTools();
       // Test hook: props {debug: true, simulate: "no-d2" | "no-rsvg"} stands in for an uninstalled tool.
       const sim = this.debug ? props()?.simulate : null;
       if (sim === "no-d2") this.tools = { ...this.tools, d2: null };
@@ -108,7 +124,35 @@ export class PlanTab {
     });
   }
 
+  /** The plan's text, null when there is no file, undefined when it could not be read (`readError` says why). */
+  async readPlan() {
+    if (!this.machine) return await readText(this.planPath);
+    try {
+      const text = await readTextFile(this.planPath, { on: this.machine });
+      this.readError = null;
+      return text;
+    } catch (e) {
+      this.readError = String(e?.message ?? e);
+      return undefined;
+    }
+  }
+
+  /** watchFolder only sees this computer, so a plan on another machine is read again every few seconds. */
+  poll(cx) {
+    cx.spawn(async (cx) => {
+      for (;;) {
+        await cx.sleep(appWindow()?.visible === false ? 10000 : 2500);
+        const before = this.readError;
+        const text = await this.readPlan();
+        // load() cancels a render that is still running, so only call it for a new text.
+        if (text !== undefined && text !== this.text) await this.load(cx);
+        else if (this.readError !== before) cx.notify();
+      }
+    });
+  }
+
   watch(cx) {
+    if (this.machine) return this.poll(cx);
     cx.spawn(async (cx) => {
       for (;;) {
         try {
@@ -132,7 +176,8 @@ export class PlanTab {
 
   async load(cx, force = false) {
     const gen = ++this.gen;
-    const text = await readText(this.planPath);
+    // A machine that can't be reached for a moment must not take away the plan someone is reviewing.
+    const text = (await this.readPlan()) ?? (this.readError ? this.text : null);
     if (gen !== this.gen) return;
     if (text == null) {
       this.status = "missing";
@@ -170,7 +215,7 @@ export class PlanTab {
       let result;
       if (!v.d2BlockCount) result = { ok: false, noBlock: true, diagnostics: [] };
       else if (!this.tools?.d2) result = { ok: false, noD2: true, diagnostics: [] };
-      else result = await compileView({ view: v, theme: themeText, classes: this.classes ?? "", rendersDir: this.rendersDir, d2: this.tools.d2 });
+      else result = await compileView({ view: v, theme: themeText, classes: this.classes ?? "", rendersDir: this.rendersDir, d2: this.tools.d2, fonts: this.tools.fonts });
       if (gen !== this.gen) return;
       this.compiled[v.id] = { ...result, source: v.source };
       cx.notify();
@@ -200,7 +245,7 @@ export class PlanTab {
     if (this.tools?.d2) {
       for (const v of before.views) {
         if (!v.d2BlockCount) continue;
-        const r = await compileView({ view: v, theme: themeText, classes: this.classes ?? "", rendersDir: this.rendersDir, d2: this.tools.d2 });
+        const r = await compileView({ view: v, theme: themeText, classes: this.classes ?? "", rendersDir: this.rendersDir, d2: this.tools.d2, fonts: this.tools.fonts });
         if (gen !== this.gen) return;
         if (r.ok) beforeHits[v.id] = r.hits;
       }
@@ -365,8 +410,8 @@ export class PlanTab {
       } else {
         message = composeReview({ plan, version: session.version, chosen: session.chosen, comments: session.comments, planPath });
         await writeText(this.dataDir + "/review.md", message);
-        const copy = await exec("cp", [this.dataDir + "/review.md", this.planDir + "/review.md"]);
-        if (copy.code !== 0) throw new Error("Could not write .architect/review.md: " + (copy.stderr || "cp failed").trim());
+        try { await writeOutside(this.planDir + "/review.md", message, this.machine); }
+        catch (e) { throw new Error("Could not write .architect/review.md: " + String(e?.message ?? e)); }
       }
       await writeText(`${this.dataDir}/snapshots/v${session.version}.md`, text);
       const r = await hc(["send", address, message]);
@@ -444,9 +489,11 @@ export class PlanTab {
   // ---------- discovery (opened without a plan, e.g. from the palette) ----------
 
   discover(cx) {
-    cx.spawn(async (cx) => { this.needsSetup = !(await hasCommand()); cx.notify(); });
+    const space = spaces().find((s) => s.active);
+    const on = space?.machine ?? null;
+    // On another machine the agent uses the command over there, so a missing one here says nothing.
+    if (!on) cx.spawn(async (cx) => { this.needsSetup = !(await hasCommand()); cx.notify(); });
     cx.spawn(async (cx) => {
-      const space = spaces().find((s) => s.active);
       const folders = new Set();
       for (const p of panes()) if (p.cwd && space?.tabs.some((t) => t.id === p.tab)) folders.add(p.cwd);
       if (space?.folder) folders.add(space.folder);
@@ -454,22 +501,23 @@ export class PlanTab {
       for (const f of folders) {
         let root = f;
         try {
-          const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: f });
+          const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: f, on });
           if (top.code === 0) root = top.stdout.trim();
         } catch { /* not a repo */ }
         for (const dir of new Set([f, root])) {
           const plan = dir + "/.architect/plan.md";
-          if (!found.includes(plan) && (await exists(plan))) found.push(plan);
+          if (!found.includes(plan) && (await exists(plan, on))) found.push(plan);
         }
       }
       this.candidates = found;
-      if (found.length === 1) { this.usePlan(found[0]); this.start(cx); }
+      this.candidatesOn = on;
+      if (found.length === 1) { this.usePlan(found[0], on); this.start(cx); }
       cx.notify();
     });
   }
 
   openCandidate(path, cx) {
-    this.usePlan(path);
+    this.usePlan(path, this.candidatesOn);
     this.start(cx);
     cx.notify();
   }

@@ -20,16 +20,17 @@ Agents usually plan in long text. You skim it, approve it, and find the misunder
 
 ## Quick start
 
-You need macOS, the Herdr desktop app and Node 20 or newer. Install the diagram tools first:
+You need the Herdr desktop app, Node 20 or newer, and two diagram tools: [d2](https://d2lang.com/tour/install) and librsvg (the `rsvg-convert` command). Install them any way you like, for example with your system's package manager, Homebrew or mise. Both of these should print a version:
 
 ```sh
-brew install d2 librsvg
+d2 --version
+rsvg-convert --version
 ```
 
 Then ask an agent in Herdr:
 
 ```
-Add the mod at github.com/jordyvanvorselen/herdr-architect and run its setup
+Add the mod at https://github.com/jordyvanvorselen/herdr-architect, run its setup, and install its skill where you load your skills from
 ```
 
 Or do it yourself:
@@ -40,13 +41,15 @@ cd herdr-architect
 ./scripts/install.sh
 ```
 
-Either way you get the Plan tab, the `architect` command and the `/architect` skill for Claude Code.
+Either way you get the Plan tab, the `architect` command and the `architect` skill. The setup installs the skill for Claude Code, OpenCode, Pi and Hermes; any other agent that supports skills puts it in its own folder when you use the prompt.
 
-Start a new Claude Code session in a Herdr terminal and ask for a plan:
+Start a new session of your agent in a Herdr terminal and ask for a plan:
 
 ```
 /architect CSV export times out on large accounts. Fix it.
 ```
+
+That is for Claude Code and Hermes. In OpenCode start with `@architect`, in Pi with `/skill:architect`.
 
 The [install guide](docs/install.md) covers checking the install, updating, uninstalling and using other agents.
 
@@ -71,9 +74,9 @@ Your draft answers and comments are saved, so they survive a restart of Herdr.
 | Do | With |
 |---|---|
 | Next or previous view | `↓` `↑`, `j` `k` or `]` `[` |
-| Zoom in, out, back to fit | `=` `-` `0`, `⌘` scroll or pinch |
+| Zoom in, out, back to fit | `=` `-` `0`, `⌘`/`Ctrl` scroll or pinch |
 | Move around a zoomed diagram | drag or scroll |
-| Save or cancel a comment | `⌘↵` or `Esc` |
+| Save or cancel a comment | `⌘↵`/`Ctrl+↵` or `Esc` |
 | Clear the selected step | `Esc` |
 
 You can also open the tab from Herdr's command palette with **Architect: open plan**. It looks for plans in the folders of the current space.
@@ -137,7 +140,7 @@ The agent uses these commands, and you can too. Each one works on `./.architect/
 | `architect render --out <dir>` | Writes every view as SVG and PNG. `--light` for a light theme, `--scale N` for the PNG size. |
 | `architect open` | Opens the Plan tab. Reviews go to the terminal you run it from. `--dry-run` only prints the command. |
 | `architect guide` | Prints the path of the guide that agents follow. |
-| `architect setup` | Links this command and installs the Claude Code skill. `install.sh` runs it for you. |
+| `architect setup` | Links this command and installs the skill for your agents. `install.sh` runs it for you. |
 
 Exit codes: `0` is fine, `1` means the plan has errors or the command failed, `2` means the command was used wrongly.
 
@@ -156,7 +159,8 @@ architect has no npm dependencies and makes no network requests. Diagrams are dr
 
 ## Good to know
 
-- It runs on macOS only.
+- It works wherever Herdr, d2 and a POSIX shell do. It is tested on macOS and Linux; Windows is not supported.
+- Plans on another machine work too, when you open that machine's spaces in your Herdr. Your own computer needs the mod and d2, because it draws the diagrams. A saved change shows up within a few seconds.
 - There is one plan per worktree.
 - You can comment on boxes, arrows, views, steps and decisions, but not on a selected piece of text.
 - If you open the same plan in two Plan tabs, the last one to save its draft wins.
@@ -167,8 +171,10 @@ architect has no npm dependencies and makes no network requests. Diagrams are dr
 |---|---|
 | `architect: command not found` | Add `~/.local/bin` to your `PATH`. |
 | "One step left" | The mod is there but the command isn't. Run the line the tab shows. |
-| "d2 is not installed" | Run `brew install d2` and reopen the tab. |
-| Blurry diagrams when zoomed in | Run `brew install librsvg` and reopen the tab. |
+| "d2 was not found" | [Install d2](https://d2lang.com/tour/install), check that `d2 --version` works in a new terminal, and reopen the tab. |
+| "Can't read the plan on …" | Herdr can't reach that machine. Check it under Settings > Machines; the tab keeps trying. |
+| "Waiting for the plan" for a plan on another machine | If the card doesn't name that machine, the mod on your own computer is older than the plan's. Update it there. |
+| Blurry diagrams when zoomed in | Install librsvg, check that `rsvg-convert --version` works, and reopen the tab. |
 | "No agent linked" or "The agent that opened this plan is gone" | Send anyway. Herdr asks which agent should get the review. |
 | "No agent is running in that terminal" | The plan was opened from a plain shell, or the agent has stopped. Choose **Pick an agent**. A shell could run the review as commands. |
 | "This view does not compile" | The tab shows d2's message and the line. Ask the agent to run `architect check` and fix it. |

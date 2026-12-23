@@ -16,8 +16,10 @@ not to write code yet.
    person can find.
 3. Write `.architect/plan.md` in the worktree, following the guide.
 4. `architect check`, then `architect render --out "${TMPDIR:-/tmp}/architect"`
-   and look at every PNG. Fix and repeat until both are clean.
-5. `architect open` from this terminal, say in one line that the plan is open
+   and look at every PNG with your image or file reading tool. Fix and repeat
+   until both are clean.
+5. `architect open`, run with your own shell tool from the worktree so the
+   review comes back to this terminal. Say in one line that the plan is open
    for review, and stop. Do not implement anything.
 6. When the review arrives, read `.architect/review.md`, revise the same
    `plan.md` (only what the review asked), and repeat from step 4.

@@ -8,7 +8,7 @@ Use the [bug report form](https://github.com/jordyvanvorselen/herdr-architect/is
 
 ## Set up
 
-You need macOS, Node 20 or newer, the Herdr desktop app and d2 (`brew install d2 librsvg`). There are no npm packages to install.
+You need Node 20 or newer, the Herdr desktop app, d2 and librsvg. There are no npm packages to install.
 
 ```sh
 npm test             # unit tests; the ones that draw diagrams use your local d2
@@ -25,7 +25,7 @@ Herdr doesn't reload a mod that is a symlink, so run `sync.sh` after each change
 | `mods/architect/ui` | The Plan tab and its dialogs |
 | `mods/architect/bin` | The `architect` command |
 | `mods/architect/AGENTS.md`, `reference`, `examples` | The guide that agents follow |
-| `mods/architect/skill` | The Claude Code skill |
+| `mods/architect/skill` | The skill `architect setup` installs for Claude Code, OpenCode, Pi and Hermes |
 | `docs/internal` | The spec, design notes and the manual test |
 
 ## Before you open a pull request

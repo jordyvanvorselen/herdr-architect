@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ARIAL_FONTS, KNOWN_CLASSES, assembleD2Input, d2Args, postProcessSvg, rsvgArgs, renderScaleForZoom,
+  KNOWN_CLASSES, assembleD2Input, d2Args, postProcessSvg, rsvgArgs, renderScaleForZoom,
   parseD2Output, shortHash, renderFileName,
 } from "../mods/architect/core/render.js";
+import { MACOS_FONTS } from "../mods/architect/core/tools.js";
 import { themeFileText, themeRoles, mix, parseHex, DEFAULT_DARK_COLORS } from "../mods/architect/core/theme.js";
 import { fixture, MOD } from "./helpers.mjs";
 
@@ -64,13 +65,13 @@ describe("d2 input and arguments", () => {
     assert.equal(input.text.split("\n")[input.sourceStartLine - 1], "v1");
   });
 
-  test("d2 measures with Arial TTFs (SPIKE.md B) and omits its version stamp", () => {
-    const args = d2Args({ input: "in.d2", output: "out.svg" });
+  test("d2 measures with the given TTFs (SPIKE.md B) and omits its version stamp", () => {
+    const args = d2Args({ input: "in.d2", output: "out.svg", fonts: MACOS_FONTS });
     assert.deepEqual(args, [
       "--omit-version",
-      "--font-regular", ARIAL_FONTS.regular, "--font-bold", ARIAL_FONTS.bold,
-      "--font-italic", ARIAL_FONTS.italic, "--font-semibold", ARIAL_FONTS.semibold,
-      "--font-mono", ARIAL_FONTS.mono,
+      "--font-regular", MACOS_FONTS.regular, "--font-bold", MACOS_FONTS.bold,
+      "--font-italic", MACOS_FONTS.italic, "--font-semibold", MACOS_FONTS.semibold,
+      "--font-mono", MACOS_FONTS.mono,
       "in.d2", "out.svg",
     ]);
   });
@@ -106,22 +107,23 @@ describe("SVG post-processing (font route of SPIKE.md B) on real d2 output", () 
   });
 
   test("embedded @font-face blocks are removed: GPUI and rsvg ignore them and fall back to serif", () => {
-    const out = postProcessSvg(rawSvg);
+    const out = postProcessSvg(rawSvg, { fonts: MACOS_FONTS });
     assert.doesNotMatch(out, /@font-face/);
     assert.ok(out.length < rawSvg.length / 2, "dropping the embedded woff2 fonts shrinks the SVG");
   });
 
-  test("d2's font families become Arial with the right weight and style", () => {
-    const out = postProcessSvg(rawSvg);
+  test("d2's font families become the installed font with the right weight and style", () => {
+    const fonts = MACOS_FONTS;
+    const out = postProcessSvg(rawSvg, { fonts });
     assert.doesNotMatch(out, /font-family:d2-/);
     assert.match(out, /font-family:"Arial"/);
     assert.match(out, /font-family:"Arial";font-weight:bold/);
-    assert.equal(postProcessSvg('.x{font-family:d2-1-font-italic}'), '.x{font-family:"Arial";font-style:italic}');
-    assert.equal(postProcessSvg('.x{font-family:d2-1-font-semibold}'), '.x{font-family:"Arial";font-weight:600}');
-    assert.equal(postProcessSvg('.x{font-family:d2-1-font-mono-bold}'), '.x{font-family:"Courier New"}');
+    assert.equal(postProcessSvg('.x{font-family:d2-1-font-italic}', { fonts }), '.x{font-family:"Arial";font-style:italic}');
+    assert.equal(postProcessSvg('.x{font-family:d2-1-font-semibold}', { fonts }), '.x{font-family:"Arial";font-weight:600}');
+    assert.equal(postProcessSvg('.x{font-family:d2-1-font-mono-bold}', { fonts }), '.x{font-family:"Courier New"}');
   });
 
-  test("without fonts (Arial missing) the SVG keeps d2's own fonts untouched", () => {
+  test("without usable installed fonts the SVG keeps d2's own fonts untouched", () => {
     assert.equal(postProcessSvg(rawSvg, { fonts: null }), rawSvg);
   });
 

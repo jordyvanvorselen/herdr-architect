@@ -177,7 +177,7 @@ export function parsePlan(text) {
   };
 }
 
-/** A short stable key for a plan path: the name of the mod's data folder for that plan. */
-export function planKey(absolutePath) {
-  return shortHash(absolutePath);
+/** A short stable key for a plan path, here or on another machine: the name of the mod's data folder for that plan. */
+export function planKey(absolutePath, machine = null) {
+  return machine ? shortHash(machine, absolutePath) : shortHash(absolutePath);
 }
