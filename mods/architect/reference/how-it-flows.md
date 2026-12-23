@@ -97,3 +97,12 @@ found in the code. Nothing is marked as new or changed.
   that only pass a call through.
 - Labels in code syntax (`insertJob(ctx, payload)`). Write what happens, with
   the code's names: "inserts pending job".
+
+## In an inspection
+
+The same view serves a pull request: draw the one path the PR changes or puts
+at risk, as the code now runs it. It is the place to show a finding that lives
+in the order of things (an event sent before the commit, a check that runs
+after the work is queued). Anchor the actors to their files
+(`- anchor <actor>: symbol <path>#<method>`), so a click on one lands a
+comment in the right place.

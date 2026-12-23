@@ -2,6 +2,24 @@
 
 Notable changes to architect. Versions follow [semantic versioning](https://semver.org).
 
+## 0.3.0 (2026-12-23)
+
+Inspections: review a pull request as diagrams.
+
+- **Inspection tab in Herdr.** `/inspect <pr>` has the agent draw what a pull request does to the architecture, run the reviewer your preferences name and triage what it finds. You keep, edit or dismiss its findings and comment on modules, files and classes.
+- **Publish one GitHub review.** A confirm lists every comment and where it lands. architect posts them as one review with your own `gh` login, and nothing is left on the PR when a step fails. Every comment lands in the diff, so each one has a thread.
+- **Round 2.** After the author pushed, `/inspect` again checks each published comment against the new commits. Follow up in the thread, accept, or let it go, and resolve the threads you consider settled.
+- **Plan vs actual.** When a PR was built from an approved plan, the agent can show where it was built differently, what is missing and what was not planned.
+- **Large pull requests** get an overview of modules with counts, a detail view per module that needs one, and a "set aside" box for generated code and migrations. Files are listed per module, and you can mark a module as seen.
+- **Per-project preferences** in `.architect/AGENTS.local.md`, read after the global file. Name your reviewer skill there.
+- **The `architect` command** checks, renders and opens inspections, `init --inspect <pr>` writes a starter, and `--inspect <pr>` is short for `.architect/inspect-<pr>.md`. `setup` installs the `/inspect` skill next to `/architect`.
+- **Palette entry** "Architect: open inspection".
+- **Inspections on another machine.** An Inspection tab in a space on an SSH machine reads the inspection there and publishes it with the `gh` on that machine. If the connection drops while publishing, the next Publish first checks what went out.
+- The update label shows in the Inspection tab too.
+- The Inspection tab goes online through `gh`: when you press Publish, and once to read your threads when round 2 opens. The agent uses `gh` to read the PR when it writes an inspection.
+- Fixed: "Send anyway", "Approve anyway" and "Pick an agent" in the Plan tab could hang on "Sending…". Herdr cancels the work a dialog starts when that dialog closes, so the tab now does it itself.
+- Fixed: `⌘↵` no longer adds a line break to the comment at the cursor.
+
 ## 0.2.0 (2026-12-23)
 
 - **See when an update is out.** The Plan tab shows a yellow label such as "0.3.0 available". Click it and an agent installs that release in a tab of its own. Your plans and drafts stay.

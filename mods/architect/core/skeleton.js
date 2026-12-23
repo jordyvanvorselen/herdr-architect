@@ -36,3 +36,36 @@ worker -> db: writes the result {class: new}
 - Name what could go wrong and how you will notice.
 `;
 }
+
+/** The inspection written by `architect init --inspect <pr>`. */
+export function skeletonInspection(pr, title = "PR title") {
+  return `# PR #${pr}: ${title}
+
+> Base: main · Head: feature-branch · commit <full sha: gh pr view ${pr} --json headRefOid> · 2 files · round 1
+> Findings by: name the reviewer skill you ran, or say that none was named.
+
+## Views
+
+### Module map: Name the claim the module map makes about this PR
+\`\`\`d2
+orders: orders {
+  service: OrderService {class: [service; changed]}
+  events: OrderPlaced {class: [queue; new]}
+  service -> events: publishes {class: new}
+}
+\`\`\`
+- anchor orders: module src/orders/OrderService.kt
+- anchor orders.service: symbol src/orders/OrderService.kt#placeOrder
+- anchor orders.events: file src/orders/OrderPlaced.kt
+
+## Findings
+
+### F1: Say what is wrong in a few words
+- anchor: line src/orders/OrderService.kt:42
+- object: orders.service
+- real: unsure, one line of evidence for or against
+- unfixed: one sentence on what happens when it stays
+- fix: ~5 lines
+The comment as it would be published on GitHub.
+`;
+}

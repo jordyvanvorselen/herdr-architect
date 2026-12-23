@@ -1,0 +1,221 @@
+diff --git a/deploy/gateway.yaml b/deploy/gateway.yaml
+index cd7da57..4cc378a 100644
+--- a/deploy/gateway.yaml
++++ b/deploy/gateway.yaml
+@@ -1,4 +1,9 @@
+ addr: ":8080"
++redis: redis:6379
+ upstreams:
+   /orders: http://orders-api:8080
+   /catalog: http://catalog-api:8080
++limits:
++  per_minute: 600
++  overrides:
++    nightly-batch: 6000
+diff --git a/gateway/config/config.go b/gateway/config/config.go
+index fc75f87..374497b 100644
+--- a/gateway/config/config.go
++++ b/gateway/config/config.go
+@@ -8,7 +8,15 @@ import (
+ 
+ type Config struct {
+ 	Addr      string            `yaml:"addr"`
++	Redis     string            `yaml:"redis"`
+ 	Upstreams map[string]string `yaml:"upstreams"`
++	Limits    Limits            `yaml:"limits"`
++}
++
++// Limits are requests per API key per minute, with overrides for named keys.
++type Limits struct {
++	PerMinute int            `yaml:"per_minute"`
++	Overrides map[string]int `yaml:"overrides"`
+ }
+ 
+ func Load(path string) (*Config, error) {
+diff --git a/gateway/limiter/limiter.go b/gateway/limiter/limiter.go
+new file mode 100644
+index 0000000..7af231a
+--- /dev/null
++++ b/gateway/limiter/limiter.go
+@@ -0,0 +1,59 @@
++package limiter
++
++import (
++	"log/slog"
++	"net/http"
++	"time"
++
++	"example.com/gateway/config"
++)
++
++type Mode int
++
++const (
++	LogOnly Mode = iota
++	Enforce
++)
++
++// Counter counts requests per key in fixed windows.
++type Counter interface {
++	Incr(key string, window time.Duration) (int64, error)
++}
++
++// RateLimiter counts every request per API key and route before the router sees it.
++type RateLimiter struct {
++	counter Counter
++	limits  config.Limits
++	mode    Mode
++}
++
++func New(counter Counter, limits config.Limits, mode Mode) *RateLimiter {
++	return &RateLimiter{counter: counter, limits: limits, mode: mode}
++}
++
++func (l *RateLimiter) Wrap(next http.Handler) http.Handler {
++	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
++		key := req.Header.Get("X-Api-Key")
++		count, err := l.counter.Incr(key+":"+routeOf(req), time.Minute)
++		if err != nil {
++			slog.Warn("rate limiter: counter unavailable, letting request through", "err", err)
++			next.ServeHTTP(w, req)
++			return
++		}
++		if limit := l.limitFor(key); count > int64(limit) {
++			slog.Info("rate limiter: over limit", "key", key, "count", count, "limit", limit, "mode", l.mode)
++		}
++		next.ServeHTTP(w, req)
++	})
++}
++
++func (l *RateLimiter) limitFor(key string) int {
++	if n, ok := l.limits.Overrides[key]; ok {
++		return n
++	}
++	return l.limits.PerMinute
++}
++
++func routeOf(req *http.Request) string {
++	return req.Method + " " + req.URL.Path
++}
+diff --git a/gateway/limiter/limiter_test.go b/gateway/limiter/limiter_test.go
+new file mode 100644
+index 0000000..a10983a
+--- /dev/null
++++ b/gateway/limiter/limiter_test.go
+@@ -0,0 +1,40 @@
++package limiter
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"example.com/gateway/config"
++)
++
++type fakeCounter struct{ counts map[string]int64 }
++
++func (f *fakeCounter) Incr(key string, _ time.Duration) (int64, error) {
++	f.counts[key]++
++	return f.counts[key], nil
++}
++
++func TestLogOnlyModeNeverRefusesARequest(t *testing.T) {
++	counter := &fakeCounter{counts: map[string]int64{}}
++	l := New(counter, config.Limits{PerMinute: 1}, LogOnly)
++	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
++
++	for i := 0; i < 3; i++ {
++		rec := httptest.NewRecorder()
++		req := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
++		req.Header.Set("X-Api-Key", "k1")
++		l.Wrap(ok).ServeHTTP(rec, req)
++		if rec.Code != http.StatusOK {
++			t.Fatalf("request %d: got %d, want 200 in log-only mode", i, rec.Code)
++		}
++	}
++}
++
++func TestOverridesWinOverTheDefaultLimit(t *testing.T) {
++	l := New(nil, config.Limits{PerMinute: 100, Overrides: map[string]int{"batch": 5000}}, LogOnly)
++	if got := l.limitFor("batch"); got != 5000 {
++		t.Fatalf("limitFor(batch) = %d, want 5000", got)
++	}
++}
+diff --git a/gateway/limiter/redis_counter.go b/gateway/limiter/redis_counter.go
+new file mode 100644
+index 0000000..11d906c
+--- /dev/null
++++ b/gateway/limiter/redis_counter.go
+@@ -0,0 +1,31 @@
++package limiter
++
++import (
++	"context"
++	"fmt"
++	"time"
++
++	"github.com/redis/go-redis/v9"
++)
++
++// RedisCounter keeps one counter per key and window, shared by every gateway pod.
++type RedisCounter struct {
++	client *redis.Client
++}
++
++func NewRedisCounter(client *redis.Client) *RedisCounter {
++	return &RedisCounter{client: client}
++}
++
++func (c *RedisCounter) Incr(key string, window time.Duration) (int64, error) {
++	ctx := context.Background()
++	bucket := fmt.Sprintf("rl:%s:%d", key, time.Now().Unix()/int64(window.Seconds()))
++	count, err := c.client.Incr(ctx, bucket).Result()
++	if err != nil {
++		return 0, err
++	}
++	if count == 1 {
++		c.client.Expire(ctx, bucket, 2*window)
++	}
++	return count, nil
++}
+diff --git a/gateway/main.go b/gateway/main.go
+index 69b5f53..1545151 100644
+--- a/gateway/main.go
++++ b/gateway/main.go
+@@ -5,7 +5,10 @@ import (
+ 	"net/http"
+ 	"os"
+ 
++	"github.com/redis/go-redis/v9"
++
+ 	"example.com/gateway/config"
++	"example.com/gateway/limiter"
+ 	"example.com/gateway/router"
+ )
+ 
+@@ -16,7 +19,9 @@ func main() {
+ 	}
+ 
+ 	r := router.New(cfg.Upstreams)
++	counter := limiter.NewRedisCounter(redis.NewClient(&redis.Options{Addr: cfg.Redis}))
++	l := limiter.New(counter, cfg.Limits, limiter.LogOnly)
+ 
+ 	log.Printf("gateway listening on %s", cfg.Addr)
+-	log.Fatal(http.ListenAndServe(cfg.Addr, r))
++	log.Fatal(http.ListenAndServe(cfg.Addr, l.Wrap(r)))
+ }
+diff --git a/go.mod b/go.mod
+index 8cc5860..b26e3fd 100644
+--- a/go.mod
++++ b/go.mod
+@@ -2,4 +2,7 @@ module example.com/gateway
+ 
+ go 1.23
+ 
+-require gopkg.in/yaml.v3 v3.0.1
++require (
++	github.com/redis/go-redis/v9 v9.7.0
++	gopkg.in/yaml.v3 v3.0.1
++)

@@ -1,0 +1,27 @@
+diff --git a/src/A.kt b/src/A.kt
+new file mode 100644
+index 0000000..aaaa3fe
+--- /dev/null
++++ b/src/A.kt
+@@ -0,0 +1,5 @@
++package nl.example.a
++
++class A {
++    fun run() = 1
++}
+diff --git a/src/B.kt b/src/B.kt
+new file mode 100644
+index 0000000..aaaa3ff
+--- /dev/null
++++ b/src/B.kt
+@@ -0,0 +1,3 @@
++package nl.example.b
++
++class B
+diff --git a/docs/notes.md b/docs/notes.md
+new file mode 100644
+index 0000000..aaaa400
+--- /dev/null
++++ b/docs/notes.md
+@@ -0,0 +1,1 @@
++# Notes

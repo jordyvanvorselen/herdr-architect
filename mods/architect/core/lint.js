@@ -11,13 +11,13 @@ export const FORBIDDEN_STYLE_KEYS = Object.freeze([
   "fill", "fill-pattern", "stroke", "font-color", "font", "font-size", "bold", "italic", "underline", "text-transform",
 ]);
 
-const issue = (severity, rule, where, line, message) => ({ severity, rule, where, line: line ?? null, message });
+export const issue = (severity, rule, where, line, message) => ({ severity, rule, where, line: line ?? null, message });
 
-function viewName(v) {
+export function viewName(v) {
   return v.title ? `${v.id} "${v.title}"` : `${v.id} "${v.heading}"`;
 }
 
-function plural(n, one, many = one + "s") {
+export function plural(n, one, many = one + "s") {
   return `${n} ${n === 1 ? one : many}`;
 }
 
@@ -304,14 +304,20 @@ function lintChange(plan, viewFacts) {
  * the caller did not pass are skipped. Returns [{severity: "error"|"warn", rule, where, line, message}].
  */
 export function lintPlan(plan, viewFacts = {}) {
-  const issues = [...lintStructure(plan), ...lintDecisions(plan)];
-  for (const v of plan.views) {
+  const issues = [...lintStructure(plan), ...lintDecisions(plan), ...lintViews(plan.views, viewFacts)];
+  issues.push(...lintSteps(plan, viewFacts), ...lintChange(plan, viewFacts));
+  return issues;
+}
+
+/** The rules every view follows, in a plan or an inspection: one d2 block that compiles, a claim, the budget, labels, classes only. */
+export function lintViews(views, viewFacts = {}) {
+  const issues = [];
+  for (const v of views) {
     const name = viewName(v);
     if (v.d2BlockCount === 0) issues.push(issue("error", "d2-block", v.id, v.line, `${name} has no d2 block. Add exactly one \`\`\`d2 block with the diagram.`));
     if (v.d2BlockCount > 1) issues.push(issue("error", "d2-block", v.id, v.line, `${name} has ${v.d2BlockCount} d2 blocks. Keep one diagram per view and move the others into views of their own.`));
     issues.push(...lintViewTitle(v), ...lintViewSource(v), ...lintViewFacts(v, viewFacts[v.id]));
   }
-  issues.push(...lintSteps(plan, viewFacts), ...lintChange(plan, viewFacts));
   return issues;
 }
 

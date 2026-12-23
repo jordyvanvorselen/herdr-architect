@@ -1,0 +1,134 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "headRefOid": "a3f9c1d2e4b5a6978877665544332211aabbccdd",
+        "author": {
+          "login": "author"
+        },
+        "reviewThreads": {
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "Y3Vyc29yOjI="
+          },
+          "nodes": [
+            {
+              "id": "PRRT_kwDOK8n1Ac5mQ1aA",
+              "isResolved": false,
+              "isOutdated": false,
+              "subjectType": "FILE",
+              "path": "alarm/moment/StatusMoment.kt",
+              "line": null,
+              "originalLine": 1,
+              "diffSide": "RIGHT",
+              "viewerCanResolve": true,
+              "viewerCanReply": true,
+              "resolvedBy": null,
+              "comments": {
+                "totalCount": 3,
+                "nodes": [
+                  {
+                    "id": "PRRC_1",
+                    "databaseId": 1,
+                    "url": "https://github.com/acme/alarms/pull/412#discussion_PRRC_1",
+                    "body": "Belongs in element, not alarm. Status moments are a property of the element.",
+                    "createdAt": "2026-12-20T10:00:00Z",
+                    "viewerDidAuthor": true,
+                    "author": {
+                      "login": "reviewer"
+                    },
+                    "replyTo": null,
+                    "pullRequestReview": {
+                      "id": "PRR_round1",
+                      "state": "COMMENTED"
+                    },
+                    "originalCommit": {
+                      "oid": "a3f9c1d2e4b5a6978877665544332211aabbccdd"
+                    }
+                  },
+                  {
+                    "id": "PRRC_2",
+                    "databaseId": 1,
+                    "url": "https://github.com/acme/alarms/pull/412#discussion_PRRC_2",
+                    "body": "Done in a3f9c1",
+                    "createdAt": "2026-12-20T10:00:00Z",
+                    "viewerDidAuthor": false,
+                    "author": {
+                      "login": "author"
+                    },
+                    "replyTo": {
+                      "id": "PRRC_1"
+                    },
+                    "pullRequestReview": {
+                      "id": "PRR_author",
+                      "state": "COMMENTED"
+                    },
+                    "originalCommit": {
+                      "oid": "a3f9c1d2e4b5a6978877665544332211aabbccdd"
+                    }
+                  },
+                  {
+                    "id": "PRRC_pending",
+                    "databaseId": 1,
+                    "url": "https://github.com/acme/alarms/pull/412#discussion_PRRC_pending",
+                    "body": "my unsubmitted draft",
+                    "createdAt": "2026-12-20T10:00:00Z",
+                    "viewerDidAuthor": true,
+                    "author": {
+                      "login": "reviewer"
+                    },
+                    "replyTo": null,
+                    "pullRequestReview": {
+                      "id": "PRR_pending",
+                      "state": "PENDING"
+                    },
+                    "originalCommit": {
+                      "oid": "a3f9c1d2e4b5a6978877665544332211aabbccdd"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDOK8n1Ac5mQ1aB",
+              "isResolved": false,
+              "isOutdated": true,
+              "subjectType": "LINE",
+              "path": "alarm/listener/StatusListener.kt",
+              "line": 41,
+              "originalLine": 1,
+              "diffSide": "RIGHT",
+              "viewerCanResolve": true,
+              "viewerCanReply": true,
+              "resolvedBy": null,
+              "comments": {
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "id": "PRRC_3",
+                    "databaseId": 1,
+                    "url": "https://github.com/acme/alarms/pull/412#discussion_PRRC_3",
+                    "body": "When the last retry fails, `onStatus` returns without recording the moment anywhere.",
+                    "createdAt": "2026-12-20T10:00:00Z",
+                    "viewerDidAuthor": true,
+                    "author": {
+                      "login": "reviewer"
+                    },
+                    "replyTo": null,
+                    "pullRequestReview": {
+                      "id": "PRR_round1",
+                      "state": "COMMENTED"
+                    },
+                    "originalCommit": {
+                      "oid": "a3f9c1d2e4b5a6978877665544332211aabbccdd"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

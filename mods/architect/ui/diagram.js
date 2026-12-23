@@ -4,7 +4,7 @@ import { settings } from "herdr";
 import { hitAt, toDisplay } from "../core/hits.js";
 import { layoutDiagram, framePointToImage, clampPan, placeTag } from "../core/viewport.js";
 import { objectChangeMap } from "../core/diff.js";
-import { div, h_flex, v_flex, alpha, changeColor, iconButton, icon } from "./style.js";
+import { div, h_flex, v_flex, alpha, changeColor, iconButton } from "./style.js";
 
 export const uiZoom = () => Number(settings().zoom) || 1;
 const local = (p) => ({ x: p.x / uiZoom(), y: p.y / uiZoom() });
@@ -68,7 +68,7 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
   const canPan = L.overflow.x || L.overflow.y;
   const pic = tab.pictureFor(view);
   const viewDiff = tab.diff?.views.find((v) => v.id === view.id);
-  const changes = objectChangeMap(viewDiff);
+  const changes = tab.wholeViewIsNew?.(viewDiff) ? new Map() : objectChangeMap(viewDiff);
   const touched = tab.touchedIds(view);
   const byId = new Map(hits.regions.map((r) => [r.id, r]));
   const overlays = [];
@@ -91,6 +91,21 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
     placed.push({ ...at, ...size });
     overlays.push(outline(box, color, { width: 1.5, fill: 0.06, pad, radius: 9 }).border_dashed(), tag(at, kind, color, t));
   }
+  // Badges and verdict tags wait for the picture they sit on, so they never float over an empty frame.
+  const ready = tab.pictureReady?.(view, pic) ?? true;
+  // Verdict tags ("✓", "✗"…) of claim-vs-actual views, placed like change tags.
+  for (const [id, v] of ready ? tab.verdictTagsFor?.(view) ?? [] : []) {
+    const r = byId.get(id);
+    if (!r || r.kind === "lifeline") continue;
+    const box = regionBox(r, vb, L.image);
+    const outer = { x: box.x - 5, y: box.y - 5, w: box.w + 10, h: box.h + 10 };
+    const size = { w: tagWidth(v.text), h: TAG_H };
+    const at = placeTag(outer, size, [...labelBoxes.filter((b) => b.id !== id), ...placed], L.frame);
+    placed.push({ ...at, ...size });
+    if (v.outline === "dashed") overlays.push(outline(box, v.color, { width: 1.5, fill: 0.05, pad: 5, radius: 9 }).border_dashed());
+    if (v.outline === "heavy") overlays.push(outline(box, v.color, { width: 3, fill: 0.05, pad: 4, radius: 9 }));
+    overlays.push(tag(at, v.text, v.color, t));
+  }
   for (const id of touched) {
     const r = byId.get(id);
     if (r) overlays.push(outline(regionBox(r, vb, L.image), t.accent, { width: 2, fill: 0.14 }));
@@ -109,25 +124,41 @@ export function renderDiagram(tab, view, t, { width, maxHeight }) {
       .bg(t.accent).text_color(t.accent_foreground ?? t.background).text_size(10).font_bold().child(String(i + 1)));
   });
 
+  // Finding badges: how many findings are still in play on an object, on its top-left corner.
+  for (const [id, b] of ready ? tab.objectBadgesFor?.(view) ?? [] : []) {
+    const r = byId.get(id);
+    if (!r) continue;
+    const box = regionBox(r, vb, L.image);
+    overlays.push(div().absolute().left(box.x - 9).top(box.y - 9).min_w(18).h(18).px(5).rounded_full().flex().items_center().justify_center()
+      .bg(t.background).border_1().border_color(b.color).text_color(b.color).text_size(10).font_bold().child(String(b.count)));
+  }
+
+  const objectAt = (at) => {
+    if (!at) return null;
+    const p = framePointToImage(local(at), L.image);
+    const r = p.x >= 0 && p.y >= 0 && p.x <= L.image.w && p.y <= L.image.h ? hitAt(hits, p, L.image.w) : null;
+    return r?.id ?? null;
+  };
+
   const hitLayer = div().id("hits-" + view.id).absolute().inset_0()
     .when(!!hovered, (e) => e.cursor_pointer())
     .when(canPan && !hovered, (e) => e.cursor_grab())
     .on_hover((inside, cx) => { if (!inside && tab.hover) { tab.hover = null; cx.notify(); } })
     .on_mouse_move((e, cx) => {
       if (tab.drag) return;
-      const p = framePointToImage(local(e.local_position), L.image);
-      const r = p.x >= 0 && p.y >= 0 && p.x <= L.image.w && p.y <= L.image.h ? hitAt(hits, p, L.image.w) : null;
-      const id = r?.id ?? null;
+      const id = objectAt(e.local_position);
       if (id !== tab.hover) { tab.hover = id; cx.notify(); }
     })
-    .on_mouse_down("left", (e, cx) => {
+    .on_mouse_down("left", (e) => {
       tab.dragMoved = false;
+      tab.hover = objectAt(e.local_position);
       tab.drag = { start: e.position, pan: { ...L.image }, image: L.image, frame: L.frame, moved: false, view, canPan };
     })
     .on_click((_e, cx) => {
       if (tab.dragMoved || tab.drag?.moved) { tab.dragMoved = false; return; }
       const r = tab.hover && byId.get(tab.hover);
-      if (r) tab.openComment({ view: view.id, object: r.id, label: r.label ?? undefined }, cx);
+      if (r && tab.clickObject) tab.clickObject(view, r, cx);
+      else if (r) tab.openComment({ view: view.id, object: r.id, label: r.label ?? undefined }, cx);
     })
     .on_scroll_wheel((e, cx) => {
       if (e.modifiers?.platform || e.modifiers?.control) {

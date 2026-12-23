@@ -4,6 +4,7 @@ import {
   nextCommand, checking, readTextFile, window as appWindow,
 } from "herdr";
 import { parsePlan, planKey } from "../core/plan.js";
+import { documentType } from "../core/inspection.js";
 import { lintPlan } from "../core/lint.js";
 import { themeFileText } from "../core/theme.js";
 import { renderScaleForZoom, shortHash } from "../core/render.js";
@@ -24,10 +25,14 @@ import { subscribe } from "./bus.js";
 import { renderTab } from "./layout.js";
 import { followUpdates, startUpdate } from "./updates.js";
 
+const INBOX_MS = 100;
+
 export class PlanTab {
-  init(view, cx) {
+  /** `path` and `machine` come from a tab that found this document and handed it over; otherwise the props name it. */
+  init(view, cx, path = null, machine = undefined) {
     this.view = view;
     const p = props() ?? {};
+    const docPath = path ?? p.plan ?? null;
     this.debug = p.debug === true;
     this.terminal = p.terminal || null;
     this.cwd = p.cwd || null;
@@ -47,16 +52,23 @@ export class PlanTab {
     this.handle = cx.focus_handle();
     this.sideScroll = ScrollHandle.new();
     this.candidates = null;
-    if (p.plan) this.usePlan(p.plan);
+    if (docPath) this.usePlan(docPath);
     else this.status = "noplan";
     if (checking()) return;
     this.updates = followUpdates(this, cx, { simulate: this.debug && p.simulate === "update" });
-    if (this.planPath) this.locate(cx);
+    if (path && machine !== undefined) {
+      this.usePlan(path, machine);
+      this.terminal = addressOn(machine, this.terminal);
+      this.start(cx);
+    } else if (this.planPath) this.locate(cx);
     else this.discover(cx);
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        await this.command(c, cx);
+        // After the tab was handed to the other document type, commands go to the face that took over.
+        const face = this.closed ? this.view.face : this;
+        if (face === this && this.closed) continue;
+        await face?.command?.(c, cx);
         cx.notify();
       }
     });
@@ -103,17 +115,13 @@ export class PlanTab {
   start(cx) {
     this.status = "loading";
     this.inbox = subscribe(this.key);
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const msg = await this.inbox.next();
-        await this.receive(msg, cx);
-        cx.notify();
-      }
+    cx.timer.every(INBOX_MS, (cx) => {
+      for (const msg of this.inbox.take()) this.accept(msg, cx);
     });
     cx.spawn(async (cx) => {
       await ensureDir(this.rendersDir);
       await ensureDir(this.dataDir + "/snapshots");
-      this.session = parseSession(await readText(this.dataDir + "/state.json"));
+      this.session = this.readSession(await this.readSessionText());
       this.classes = await readText(MOD_DIR() + "/d2/classes.d2");
       this.tools = await probeTools();
       // Test hook: props {debug: true, simulate: "no-d2" | "no-rsvg"} stands in for an uninstalled tool.
@@ -139,24 +147,49 @@ export class PlanTab {
     }
   }
 
+  /** Whether the machine now holds something else than what was loaded; false when it can't be reached. */
+  async hasNews() {
+    const text = await this.readPlan();
+    return text !== undefined && text !== this.text;
+  }
+
   /** watchFolder only sees this computer, so a plan on another machine is read again every few seconds. */
   poll(cx) {
     cx.spawn(async (cx) => {
       for (;;) {
         await cx.sleep(appWindow()?.visible === false ? 10000 : 2500);
+        if (this.closed) return;
         const before = this.readError;
-        const text = await this.readPlan();
         // load() cancels a render that is still running, so only call it for a new text.
-        if (text !== undefined && text !== this.text) await this.load(cx);
+        if (await this.hasNews()) await this.load(cx);
         else if (this.readError !== before) cx.notify();
       }
     });
+  }
+
+  async accept(msg, cx) {
+    try { await this.receive(msg, cx); } catch { /* one bad message must not stop the tab listening */ }
+    cx.notify();
+  }
+
+  readSession(text) {
+    return parseSession(text);
+  }
+
+  /** The text of this tab's session file (the Inspection tab keeps its own file). */
+  async readSessionText() {
+    return readText(this.dataDir + "/" + this.sessionFile());
+  }
+
+  sessionFile() {
+    return "state.json";
   }
 
   watch(cx) {
     if (this.machine) return this.poll(cx);
     cx.spawn(async (cx) => {
       for (;;) {
+        if (this.closed) return;
         try {
           this.pending = watchFolder(this.planDir);
           const paths = await this.pending;
@@ -188,6 +221,7 @@ export class PlanTab {
       cx.notify();
       return;
     }
+    if (documentType(text) === "inspection" && this.view.adopt) { this.view.adopt("inspection", this.planPath, cx, this.machine); return; }
     const themeText = this.themeText();
     if (!force && text === this.text && themeText === this.lastTheme) return;
     this.text = text;
@@ -290,6 +324,7 @@ export class PlanTab {
       if (!c?.ok || this.png[c.hash]?.[2]) continue;
       const path = await rasterise({ compiled: c, scale: pngScale(2, c.hits.viewBox), rsvg: this.tools.rsvg });
       if (path) { (this.png[c.hash] ??= {})[pngScale(2, c.hits.viewBox)] = path; cx.notify(); }
+      else { (this.png[c.hash] ??= {}).failed = true; cx.notify(); }
     }
   }
 
@@ -306,8 +341,12 @@ export class PlanTab {
 
   // ---------- the session ----------
 
-  async saveSession() {
-    await writeText(this.dataDir + "/state.json", JSON.stringify(this.session, null, 2) + "\n");
+  /** Saves one at a time: two writes racing on the same file would make the second fail. */
+  saveSession() {
+    const write = () => writeText(this.dataDir + "/" + this.sessionFile(), JSON.stringify(this.session, null, 2) + "\n");
+    const next = (this.saving ?? Promise.resolve()).then(write, write);
+    this.saving = next.catch(() => {});
+    return next;
   }
 
   update(cx, next) {
@@ -327,7 +366,7 @@ export class PlanTab {
   async receive(msg, cx) {
     if (!msg || !this.session) return;
     if (msg.type === "confirm-send") this.send(cx, { confirmed: msg.confirmed });
-    else if (msg.type === "pick-instead") this.pickAgent(this.primary().kind, cx);
+    else if (msg.type === "pick-instead") this.pickAgent(this.primary().kind);
     else if (msg.type === "comment") this.update(cx, upsertComment(this.session, msg));
     else if (msg.type === "delete") this.update(cx, removeComment(this.session, msg.id));
     else if (msg.type === "pick") {
@@ -341,7 +380,7 @@ export class PlanTab {
   }
 
   /** Opens the comment popup for a target, at the pointer. `comment` edits an existing one. */
-  openComment(target, cx, comment = null) {
+  openComment(target, _cx, comment = null) {
     const id = comment?.id ?? "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
     openOverlay({
       mod: "architect",
@@ -387,11 +426,11 @@ export class PlanTab {
       return;
     }
     const address = origin.address;
-    if (!address) { this.pickAgent(action.kind, cx); return; }
+    if (!address) { this.pickAgent(action.kind); return; }
     cx.spawn(async (cx) => { await this.deliver(action.kind, address, cx); cx.notify(); });
   }
 
-  pickAgent(purpose, cx) {
+  pickAgent(purpose) {
     const space = spaces().find((s) => s.active)?.id ?? null;
     const shown = agents().filter((a) => a.space === space).length || agents().length;
     const height = Math.min(460, 196 + Math.max(1, shown) * 58);
@@ -463,7 +502,7 @@ export class PlanTab {
     return (this.issues ?? []).filter((i) => i.severity === "error").length;
   }
 
-  touchedIds(view) {
+  touchedIds() {
     const step = this.plan?.steps.find((s) => s.id === this.selectedStep);
     return step ? new Set(step.touches.map(canonicalObjectId)) : new Set();
   }
@@ -567,7 +606,7 @@ export class PlanTab {
       if (a.openComment) this.openComment(a.openComment, cx);
       if (a.issues !== undefined) this.showIssues = a.issues;
       if (a.send) await this.deliver(a.send, a.address ?? this.originState().address, cx);
-      if (a.pickAgent) this.pickAgent("send", cx);
+      if (a.pickAgent) this.pickAgent("send");
       if (a.update) startUpdate(this.updates, cx);
     }
     await this.saveSession();
@@ -575,6 +614,7 @@ export class PlanTab {
   }
 
   close() {
+    this.closed = true;
     this.pending?.cancel?.();
     this.inbox?.close();
   }
@@ -584,6 +624,10 @@ export class PlanTab {
       this.reloadingTheme = true;
       cx.spawn(async (cx) => { await this.load(cx); this.reloadingTheme = false; });
     }
-    return renderTab(this, theme(), cx);
+    return this.draw(theme(), cx);
+  }
+
+  draw(t, cx) {
+    return renderTab(this, t, cx);
   }
 }

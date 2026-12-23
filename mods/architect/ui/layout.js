@@ -5,7 +5,7 @@ import { changedViewIds, viewBanner } from "../core/diff.js";
 import { lintSummary } from "../core/lint.js";
 import { INSTALL_URLS } from "../core/tools.js";
 import { sendState, ago, checksWarning } from "../core/session.js";
-import { div, h_flex, v_flex, alpha, statusColor, changeColor, sectionLabel, dot, icon, button, iconButton, pill, divider } from "./style.js";
+import { div, h_flex, v_flex, alpha, statusColor, changeColor, sectionLabel, dot, icon, button, iconButton, pill } from "./style.js";
 import { MOD_DIR, modKey, tildePath } from "./files.js";
 import { floatingUpdatePill, updatePill } from "./updates.js";
 import { renderDiagram, diagramCard, onWindowMove, onWindowUp, uiZoom } from "./diagram.js";
@@ -14,33 +14,44 @@ import { windowToMod } from "../core/viewport.js";
 const RAIL = 248, SIDE = 336, PAD_X = 40;
 
 export function renderTab(tab, t, cx) {
-  const root = v_flex().id("architect").size_full().bg(t.background).text_color(t.foreground).text_size(13)
+  return renderFrame(tab, t, cx, { rail, side, footer, noDocument: noPlan, waiting, loading: "Opening the plan…" });
+}
+
+/**
+ * The frame both document tabs share: status screens, then rail | centre | side over the footer. `parts` supplies what
+ * differs by document type: rail, side, footer, the empty screens, and an optional floating `overlay` (a menu).
+ */
+export function renderFrame(tab, t, _cx, parts) {
+  const { rail, side, footer, noDocument, waiting, loading, overlay = null, notice = null } = parts;
+  const root = v_flex().id("architect").relative().size_full().bg(t.background).text_color(t.foreground).text_size(13)
     .track_focus(tab.handle)
     .on_key_down((e, cx) => tab.key(e, cx))
     .on_size_change((size, cx) => { tab.size = size; cx.notify(); })
     .on_window_mouse_move((e, cx) => onWindowMove(tab, e, cx))
     .on_window_mouse_up("left", () => onWindowUp(tab));
   const update = floatingUpdatePill(tab, t);
-  if (tab.status === "noplan") return root.child(noPlan(tab, t)).when(!!update, (el) => el.child(update));
+  if (tab.status === "noplan") return root.child(noDocument(tab, t)).when(!!update, (el) => el.child(update));
   if (tab.status === "init" || tab.status === "loading") return root.child(centred(t, v_flex().items_center().gap(10)
     .child(dot(t.dim, 8).loop("opacity", { from: 0.25, to: 1, period: 1100 }))
-    .child(div().text_color(t.muted).child("Opening the plan…"))));
+    .child(div().text_color(t.muted).child(loading))));
   if (tab.status === "missing") return root.child(waiting(tab, t)).when(!!update, (el) => el.child(update));
   const narrow = (windowToMod(tab.size, uiZoom())?.width ?? 1400) < 1180;
   return root
     .child(h_flex().flex_1().min_h(0).w_full()
       .child(rail(tab, t, narrow ? 216 : RAIL))
-      .child(centre(tab, t, cx))
+      .child(centre(tab, t))
       .child(side(tab, t, narrow ? 288 : SIDE)))
     .when(tab.showIssues && (tab.issues?.length ?? 0) > 0, (el) => el.child(issuesPanel(tab, t)))
-    .child(footer(tab, t));
+    .when(!!notice, (el) => { const n = notice(tab, t); return n ? el.child(n) : el; })
+    .child(footer(tab, t))
+    .when(!!overlay, (el) => el.child(overlay(tab, t)));
 }
 
-function centred(t, child) {
+export function centred(_t, child) {
   return div().size_full().flex().items_center().justify_center().p(40).child(child);
 }
 
-function emptyCard(t, title, body, extra = null) {
+export function emptyCard(t, title, body, extra = null) {
   return v_flex().max_w(520).gap(12).items_start()
     .child(icon("doc", t.dim, 28))
     .child(div().text_size(18).font_semibold().child(title))
@@ -48,7 +59,7 @@ function emptyCard(t, title, body, extra = null) {
     .when(!!extra, (el) => el.child(extra));
 }
 
-function code(t, text) {
+export function code(t, text) {
   return div().px(8).py(3).rounded(6).bg(t.raised).border_1().border_color(t.border)
     .font_family(settings().font_family ?? "JetBrains Mono").text_size(12).text_color(t.foreground).child(text);
 }
@@ -71,13 +82,18 @@ function noPlan(tab, t) {
 }
 
 function waiting(tab, t) {
+  return waitingFor(tab, t, "plan");
+}
+
+/** The screen while there is no document yet; `what` is "plan" or "inspection". */
+export function waitingFor(tab, t, what) {
   if (tab.readError) {
-    return centred(t, emptyCard(t, `Can't read the plan on ${tab.machine}`,
-      "This tab keeps trying and shows the plan as soon as it can be read. Herdr says:",
+    return centred(t, emptyCard(t, `Can't read the ${what} on ${tab.machine}`,
+      `This tab keeps trying and shows the ${what} as soon as it can be read. Herdr says:`,
       v_flex().gap(10).child(code(t, tab.readError)).child(code(t, `${tab.machine}: ${tab.planPath}`))));
   }
-  return centred(t, emptyCard(t, "Waiting for the plan",
-    "Nothing is at this path yet. The agent writes the plan there, and this tab shows it as soon as it appears.",
+  return centred(t, emptyCard(t, "Waiting for the " + what,
+    `Nothing is at this path yet. The agent writes the ${what} there, and this tab shows it as soon as it appears.`,
     v_flex().gap(10).child(code(t, tab.machine ? `${tab.machine}: ${tab.planPath}` : tab.planPath))
       .child(h_flex().gap(8).items_center().child(dot(t.working ?? t.accent, 7).loop("opacity", { from: 0.25, to: 1, period: 1200 }))
         .child(div().text_size(12).text_color(t.dim).child(tab.machine ? `Checking ${tab.machine} every few seconds` : "Watching the folder")))));
@@ -116,8 +132,13 @@ function rail(tab, t, width) {
       }))))
     .child(v_flex().flex_none().px(20).py(14).gap(3).border_t(1).border_color(t.border)
       .child(div().text_size(11).text_color(t.dim).truncate().child(shortPath(tab)))
-      .when(!!tab.machine, (el) => el.child(div().text_size(11).text_color(tab.readError ? t.ansi3 : t.dim).truncate()
-        .child(tab.readError ? `can't read from ${tab.machine}, trying again` : `on ${tab.machine}`))));
+      .when(!!tab.machine, (el) => el.child(machineLine(tab, t))));
+}
+
+/** In the rail of a document on another machine: which one, or that it can't be read right now. */
+export function machineLine(tab, t) {
+  return div().text_size(11).text_color(tab.readError ? t.ansi3 : t.dim).truncate()
+    .child(tab.readError ? `can't read from ${tab.machine}, trying again` : `on ${tab.machine}`);
 }
 
 function shortPath(tab) {
@@ -128,20 +149,20 @@ function shortPath(tab) {
 
 // ---------- centre ----------
 
-function centre(tab, t, cx) {
+function centre(tab, t) {
   const plan = tab.plan;
   const box = v_flex().id("centre").flex_1().min_w(0).h_full()
     .on_size_change((size, cx) => { tab.centreSize = size; cx.notify(); });
   if (!plan.views.length) {
     return box.child(centred(t, emptyCard(t, "Nothing to show yet",
-      "The plan has no views. Each view is a \"### Kind: claim\" heading under \"## Views\" with one d2 block. The checks below say what is missing.")));
+      tab.noViewsText ?? "The plan has no views. Each view is a \"### Kind: claim\" heading under \"## Views\" with one d2 block. The checks below say what is missing.")));
   }
   const view = plan.views[tab.viewIndex];
   const size = windowToMod(tab.centreSize, uiZoom());
   const width = Math.max(320, (size?.width ?? 900) - 2 * PAD_X - 12);
   const maxHeight = Math.max(300, (size?.height ?? 700) * 0.74);
   const viewDiff = tab.diff?.views.find((v) => v.id === view.id);
-  const banner = viewBanner(viewDiff, tab.baseVersion);
+  const banner = tab.viewBannerText ? tab.viewBannerText(viewDiff) : viewBanner(viewDiff, tab.baseVersion);
   const removed = viewDiff?.objects?.removed ?? [];
   return box.child(v_flex().id("centre-scroll").size_full().overflow_y_scrollbar()
     .child(v_flex().w_full().px(PAD_X).pt(26).pb(40).gap(0)
@@ -208,10 +229,12 @@ function sourceBlock(t, source) {
 
 function legend(tab, t) {
   const item = (kind, text) => h_flex().gap(6).items_center().child(dot(changeColor(t, kind), 7)).child(div().child(text));
-  return h_flex().pt(12).gap(16).items_center().text_size(11.5).text_color(t.dim)
+  return h_flex().pt(12).gap(16).flex_wrap().items_center().text_size(11.5).text_color(t.dim)
     .child(item("new", "new")).child(item("changed", "changed")).child(item("removed", "removed"))
+    .children((tab.verdictLegend?.(tab.plan.views[tab.viewIndex]) ?? []).map((v) => h_flex().gap(5).items_center()
+      .child(div().text_size(12).font_semibold().text_color(v.color).child(v.symbol)).child(div().child(v.text))))
     .child(div().flex_1())
-    .child(div().child(tab.tools && !tab.tools.rsvg ? "Install librsvg (rsvg-convert) for sharper zoom" : `Click a box or an arrow to comment  ·  ${modKey()}scroll or pinch to zoom`));
+    .child(div().child(tab.tools && !tab.tools.rsvg ? "Install librsvg (rsvg-convert) for sharper zoom" : tab.legendHint ?? `Click a box or an arrow to comment  ·  ${modKey()}scroll or pinch to zoom`));
 }
 
 // ---------- right column ----------
@@ -270,7 +293,7 @@ function commentCard(tab, t, c, i) {
     .child(div().text_size(12.5).line_height(1.45).child(c.text));
 }
 
-function targetShort(tab, target = {}) {
+function targetShort(_tab, target = {}) {
   if (target.step != null) return `Step ${target.step}`;
   if (target.decision) return target.decision;
   if (target.view) return target.object ? `${target.view} · ${target.label ?? target.object}` : `${target.view} · whole view`;
@@ -339,7 +362,7 @@ function issuesPanel(tab, t) {
       .child(div().flex_1().text_size(10.5).font_semibold().text_color(t.dim).child("CHECKS  ·  THE SAME AS architect check"))
       .child(iconButton(t, "issues-close", "close", (_e, cx) => { tab.showIssues = false; cx.notify(); })))
     .child(v_flex().id("issues-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(20).pb(12).gap(6)
-      .children(rows.map((i, n) => h_flex().gap(10).items_start()
+      .children(rows.map((i) => h_flex().gap(10).items_start()
         .child(div().pt(1).child(pill(t, i.severity === "error" ? "error" : "warning", { color: i.severity === "error" ? t.ansi1 : t.ansi3 })))
         .child(div().w(36).flex_none().pt(1).text_size(11).text_color(t.dim).child(i.where === "plan" ? "" : i.where))
         .child(div().flex_1().min_w(0).text_size(12).line_height(1.45).child(i.message)))));
