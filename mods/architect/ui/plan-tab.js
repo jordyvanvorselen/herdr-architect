@@ -22,6 +22,7 @@ import { DATA_ROOT, MOD_DIR, ensureDir, readText, writeText, writeOutside, exist
 import { probeTools, hasCommand, compileView, rasterise, pngScale, pruneRenders } from "./pipeline.js";
 import { subscribe } from "./bus.js";
 import { renderTab } from "./layout.js";
+import { followUpdates, startUpdate } from "./updates.js";
 
 export class PlanTab {
   init(view, cx) {
@@ -49,6 +50,7 @@ export class PlanTab {
     if (p.plan) this.usePlan(p.plan);
     else this.status = "noplan";
     if (checking()) return;
+    this.updates = followUpdates(this, cx, { simulate: this.debug && p.simulate === "update" });
     if (this.planPath) this.locate(cx);
     else this.discover(cx);
     cx.spawn(async (cx) => {
@@ -566,6 +568,7 @@ export class PlanTab {
       if (a.issues !== undefined) this.showIssues = a.issues;
       if (a.send) await this.deliver(a.send, a.address ?? this.originState().address, cx);
       if (a.pickAgent) this.pickAgent("send", cx);
+      if (a.update) startUpdate(this.updates, cx);
     }
     await this.saveSession();
     cx.notify();
