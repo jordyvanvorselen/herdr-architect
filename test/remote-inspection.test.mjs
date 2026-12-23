@@ -6,7 +6,7 @@ import { INSPECTION_TEXT, DIFF_TEXT, HEAD } from "./publish-sim.mjs";
 
 // Herdr's own modules exist only inside Herdr. These stand-ins let the real tab run here, with `world` as the computers.
 const names = {
-  herdr: "props theme settings agents terminals spaces panes hc exec notify openOverlay closeOverlay watchFolder nextCommand checking readTextFile writeTextFile appHome home window knownAgents".split(" "),
+  herdr: "props theme settings agents terminals spaces panes hc exec notify openOverlay closeOverlay watchFolder nextCommand checking readTextFile writeTextFile appHome home window knownAgents run updates".split(" "),
   "gpui-kit": ["div", "svg", "image", "View"],
   "gpui-base": ["ScrollHandle", "TextView", "h_flex", "v_flex", "TextareaState", "Textarea", "InputState", "Input"],
 };

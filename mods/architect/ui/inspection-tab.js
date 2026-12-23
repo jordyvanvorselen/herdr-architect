@@ -28,6 +28,7 @@ import { runProgram, publishFiles, confirmWith, confirmBaseFrom, stillAsConfirme
 import { renderInspectionTab } from "./inspection-layout.js";
 import { fakeGh, fakeGhWanted } from "./fake-gh.js";
 import { VERDICT_TONES } from "./cards.js";
+import { startUpdate } from "./updates.js";
 
 export class InspectionTab extends PlanTab {
   init(view, cx, path = null, machine = undefined) {
@@ -858,6 +859,7 @@ export class InspectionTab extends PlanTab {
       if (a.showAsPlanned !== undefined) this.showAsPlanned = a.showAsPlanned;
       if (a.openFollowUp) this.openFollowUp(a.openFollowUp, cx);
       if (a.reload) await this.load(cx, true);
+      if (a.update) startUpdate(this.updates, cx);
       if (a.object !== undefined) this.selectObject(a.object, cx);
       for (const id of a.keep ?? []) this.session = keepFinding(this.session, id);
       for (const id of a.dismiss ?? []) this.session = dismissFinding(this.session, id);

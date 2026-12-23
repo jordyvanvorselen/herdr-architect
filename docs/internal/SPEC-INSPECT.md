@@ -2,7 +2,7 @@
 
 Design for reviewing pull requests in the same mod. It extends `SPEC.md`, which stays authoritative for everything a plan and an inspection share (rendering, hit regions, the comment popup, sessions, conventions). Where the two disagree about shared behaviour, stop and report instead of guessing.
 
-Status: agreed in a brainstorm on 2026-12-21, built the same day for 0.2.0. This text includes the decisions taken while building; `BUILD-NOTES.md` has the detail. The GitHub write calls follow `SPIKE-INSPECT.md` and still need its manual test (M1–M12) on a throwaway PR; see "Verified by spike".
+Status: agreed in a brainstorm on 2026-12-21, built the same day for 0.3.0. This text includes the decisions taken while building; `BUILD-NOTES.md` has the detail. The GitHub write calls follow `SPIKE-INSPECT.md` and still need its manual test (M1–M12) on a throwaway PR; see "Verified by spike".
 
 ## Product
 

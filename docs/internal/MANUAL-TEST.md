@@ -80,6 +80,17 @@ add `"others":["C4"]` to the props to have the fake gh say someone else started 
 | I32 | Dismiss one finding, publish | After publishing: the dismissed finding stays dismissed, no "to decide" pill, y/x do nothing on a published finding |
 | I33 | Covered by `test/publish.test.mjs` and `test/publisher.test.mjs` ("S4"); on a real PR see "Before the first real publish" | When the record or the draft can't be saved after a post, the toast says the review is on GitHub and what wasn't saved; Publish then reads "Record the last publish" and records it without posting again |
 
+# Manual test: updates (2 minutes)
+
+Delete `~/.config/herdr-app/data/architect/updates-debug.json`, then open a plan and an inspection with props `"debug":true,"simulate":"update"`.
+No agent is started and nothing is installed.
+
+| # | Do | Expect |
+|---|---|---|
+| U1 | Wait 3 s | Both footers show a filled yellow "99.0.0 available  Update" label, readable in a dark and a light theme. "What's New" opens once, in the background, with this version's notes |
+| U2 | Click the label | A toast shows the task the agent would get; the label reads "Updating…" |
+| U3 | Open the Plan tab with the same props in a space without a plan | The label sits at the bottom right |
+
 # Before the first real publish (about an hour, needs a person)
 
 **This must pass before you rely on Publish for real reviews.** The tests above use the fake gh; this one runs the real

@@ -11,7 +11,7 @@ Your agent writes its plan as one Markdown file with D2 diagrams. This mod shows
 3. Make sure the skills are where **you**, the agent doing this, load your user-level skills from: `<your skills folder>/architect/SKILL.md` and `<your skills folder>/inspect/SKILL.md`. You know that folder; the setup only knows the four agents above in their usual places. If they're not there, copy `mods/architect/skill/SKILL.md` and `mods/architect/skill/inspect/SKILL.md` to them. Leave a different skill of either name alone. If you don't support skills, tell the person to ask you to follow `architect guide`. Then tell them where the skills are, how to call them, and to start a new session.
 4. It needs `d2` 0.11 and Node 20 or newer, installed any way you like. `rsvg-convert` (from librsvg) keeps diagrams sharp when zoomed. Inspections also need the GitHub CLI (`gh`), signed in.
 
-It reads and writes outside its own folder: plans, reviews, inspections and their published records in the project's `.architect/`, and drafts in `data/architect/`. It runs `d2`, `rsvg-convert`, `git rev-parse`, `hc send`, `gh` and small file commands. Its only network use is `gh`, with the person's own login, when they press Publish in the Inspection tab. There are no keys to merge.
+It reads and writes outside its own folder: plans, reviews, inspections and their published records in the project's `.architect/`, and drafts in `data/architect/`. It runs `d2`, `rsvg-convert`, `git rev-parse`, `hc send`, `gh` and small file commands. It uses the network for `gh`, with the person's own login, when they press Publish in the Inspection tab, and to ask GitHub for the latest architect release, at most once a day and not when Herdr's updates are off. Clicking the update label starts an agent that installs that release. There are no keys to merge.
 
 ## What you see
 
@@ -42,7 +42,7 @@ It reads and writes outside its own folder: plans, reviews, inspections and thei
 - **Tab props:** `plan` (absolute path), `terminal` (who gets the review), `cwd`. `architect open` runs `tab.new` with them.
 - `core/`: plain modules without imports from Herdr or Node, shared with the command: the plan parser, checks, diff, review text, hit regions from d2's SVG, zoom and pan.
 - `ui/`: the tab and dialogs. `bin/architect.mjs`: the command. `AGENTS.md`, `reference/`, `examples/`: the guide agents follow. `skill/`: the skills (`architect`, `inspect`) for Claude Code, OpenCode, Pi and Hermes.
-- **herdr:** `props`, `theme`, `settings`, `agents`, `terminals`, `spaces`, `panes`, `hc`, `exec`, `notify`, `openOverlay`, `closeOverlay`, `watchFolder`, `nextCommand`, `checking`, `window`, `appHome`, `home`, `readTextFile`, `writeTextFile`.
+- **herdr:** `props`, `theme`, `settings`, `agents`, `terminals`, `spaces`, `panes`, `hc`, `exec`, `notify`, `openOverlay`, `closeOverlay`, `watchFolder`, `nextCommand`, `checking`, `window`, `appHome`, `home`, `readTextFile`, `writeTextFile`, `run`, `knownAgents`, `updates`.
 - **Pictures:** the theme and `d2/classes.d2` go in front of the view's source, `d2` makes an SVG, `image()` shows it at once and a PNG from `rsvg-convert` replaces it.
 
 ## Watch out

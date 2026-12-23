@@ -266,7 +266,7 @@ If you don't want plans and inspections in git, add `.architect/` to your `.giti
 
 architect has no npm dependencies. Diagrams are drawn on your machine. A plan review goes to your agent's terminal, and from there it is handled like anything else you type to that agent.
 
-The mod itself goes online only through `gh` with your login. When you press **Publish** in the Inspection tab, it reads the PR and posts the review you confirmed. When round 2 opens, it reads your threads once, to show which ones you can resolve. Nothing else in the tab or the `architect` command uses the network. To write an inspection, the agent runs `gh` itself to read the PR, its diff and its threads. It never posts: publishing is yours.
+The mod itself goes online for two things. At most once a day, an open tab asks GitHub for the latest architect release, without your login; set Herdr's own updates to off to stop that. Everything else goes through `gh` with your login. When you press **Publish** in the Inspection tab, it reads the PR and posts the review you confirmed. When round 2 opens, it reads your threads once, to show which ones you can resolve. Nothing else in the tab or the `architect` command uses the network. To write an inspection, the agent runs `gh` itself to read the PR, its diff and its threads. It never posts: publishing is yours.
 
 ## Good to know
 
@@ -310,7 +310,7 @@ npm test             # needs d2
 
 ## Changes
 
-See the [changelog](CHANGELOG.md).
+See the [changelog](mods/architect/CHANGELOG.md).
 
 ## License
 

@@ -9,6 +9,7 @@ import { verdictOptions, VERDICT_LABELS } from "../core/publish.js";
 import { div, h_flex, v_flex, alpha, sectionLabel, dot, icon, button, iconButton, pill } from "./style.js";
 import { renderFrame, centred, emptyCard, code, waitingFor, machineLine } from "./layout.js";
 import { side } from "./findings.js";
+import { updatePill } from "./updates.js";
 import { tildePath } from "./files.js";
 
 const VERDICT_ABOUT = Object.freeze({
@@ -114,6 +115,7 @@ function footer(tab, t) {
   const label = busy ? (tab.progress ?? (tab.phase === "confirming" ? "Confirm on the dialog" : "Publishing…")) : state.label;
   const enabled = state.enabled && !busy;
   const last = s?.published;
+  const update = updatePill(tab, t);
   return h_flex().h(60).flex_none().px(20).gap(18).items_center().bg(t.chrome ?? t.surface).border_t(1).border_color(t.border)
     .child(counts(t, state))
     .child(div().w(1).h(20).bg(t.border))
@@ -122,6 +124,7 @@ function footer(tab, t) {
       .child(icon(errors ? "alert" : "check", lintColor, 13))
       .child(div().text_size(12).text_color(issues.length ? t.foreground : t.muted).child(tab.issues ? (issues.length ? lintSummary(issues) : "Checks pass") : "Checking…")))
     .child(div().flex_1())
+    .when(!!update, (el) => el.child(update))
     .when(tab.fakeGh(), (el) => el.child(pill(t, "Test mode: fake GitHub", { color: t.ansi5 })))
     .when(!!last && !busy, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(
       `Round ${last.round} published · ${VERDICT_LABELS[last.verdict] ?? "resolved"} · ${ago(last.at)}`)))

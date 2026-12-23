@@ -7,6 +7,7 @@ import { INSTALL_URLS } from "../core/tools.js";
 import { sendState, ago, checksWarning } from "../core/session.js";
 import { div, h_flex, v_flex, alpha, statusColor, changeColor, sectionLabel, dot, icon, button, iconButton, pill } from "./style.js";
 import { MOD_DIR, modKey, tildePath } from "./files.js";
+import { floatingUpdatePill, updatePill } from "./updates.js";
 import { renderDiagram, diagramCard, onWindowMove, onWindowUp, uiZoom } from "./diagram.js";
 import { windowToMod } from "../core/viewport.js";
 
@@ -28,11 +29,12 @@ export function renderFrame(tab, t, _cx, parts) {
     .on_size_change((size, cx) => { tab.size = size; cx.notify(); })
     .on_window_mouse_move((e, cx) => onWindowMove(tab, e, cx))
     .on_window_mouse_up("left", () => onWindowUp(tab));
-  if (tab.status === "noplan") return root.child(noDocument(tab, t));
+  const update = floatingUpdatePill(tab, t);
+  if (tab.status === "noplan") return root.child(noDocument(tab, t)).when(!!update, (el) => el.child(update));
   if (tab.status === "init" || tab.status === "loading") return root.child(centred(t, v_flex().items_center().gap(10)
     .child(dot(t.dim, 8).loop("opacity", { from: 0.25, to: 1, period: 1100 }))
     .child(div().text_color(t.muted).child(loading))));
-  if (tab.status === "missing") return root.child(waiting(tab, t));
+  if (tab.status === "missing") return root.child(waiting(tab, t)).when(!!update, (el) => el.child(update));
   const narrow = (windowToMod(tab.size, uiZoom())?.width ?? 1400) < 1180;
   return root
     .child(h_flex().flex_1().min_h(0).w_full()
@@ -328,6 +330,7 @@ function footer(tab, t) {
   const action = tab.primary();
   const state = tab.busy ? { enabled: false, label: tab.busy } : sendState(tab.session, action);
   const s = tab.session;
+  const update = updatePill(tab, t);
   return h_flex().h(60).flex_none().px(20).gap(18).items_center().bg(t.chrome ?? t.surface).border_t(1).border_color(t.border)
     .child(h_flex().gap(9).items_center().min_w(0)
       .child(dot(o.address ? statusColor(t, o.status ?? "idle") : t.dim, 8))
@@ -341,6 +344,7 @@ function footer(tab, t) {
       .child(icon(errors ? "alert" : "check", lintColor, 13))
       .child(div().text_size(12).text_color(issues.length ? t.foreground : t.muted).child(tab.issues ? (issues.length ? lintSummary(issues) : "Checks pass") : "Checking…")))
     .child(div().flex_1())
+    .when(!!update, (el) => el.child(update))
     .when(errors > 0 && state.enabled, (el) => el.child(h_flex().id("checks-warning").gap(6).items_center().px(9).h(28).rounded(7)
       .bg(alpha(t.ansi3, 0.12)).border_1().border_color(alpha(t.ansi3, 0.4)).cursor_pointer()
       .on_click((_e, cx) => { tab.showIssues = true; cx.notify(); })
