@@ -55,7 +55,7 @@ jobs:
         run: git ls-files -z 'mods/*.js' 'mods/*.mjs' 'test/*.mjs' | xargs -0 -n1 node --check
 
   test:
-    name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
+    name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -63,15 +63,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            node: 20
-            d2: linux-amd64
-            d2-sha256: ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460
-          - os: ubuntu-latest
-            node: 24
             d2: linux-amd64
             d2-sha256: ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460
           - os: macos-latest
-            node: 24
             d2: macos-arm64
             d2-sha256: d36b9d028b62578224aae55c102a1919ef9dc77fb404723e488456aebafa676b
     env:
@@ -82,7 +76,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
       - name: Install librsvg and fonts (Linux)
         if: runner.os == 'Linux'
         run: |
